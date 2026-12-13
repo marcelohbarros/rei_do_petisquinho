@@ -1,0 +1,742 @@
+import math
+from pathlib import Path
+from PIL import Image, ImageDraw
+import arcade
+from config import (
+    COCKROACH_COLOR,
+    COCKROACH_FLEE_RANGE,
+    COCKROACH_HEIGHT,
+    COCKROACH_SPEED,
+    COCKROACH_SPRITE,
+    COCKROACH_SPRITE_BASE_ANGLE,
+    COCKROACH_WIDTH,
+    DOG_CHASE_RANGE,
+    DOG_COLOR,
+    DOG_HEIGHT,
+    DOG_SPEED,
+    DOG_SPRITE,
+    DOG_SPRITE_BASE_ANGLE,
+    DOG_WIDTH,
+    ENTITY_SHADOW_OFFSET_X,
+    ENTITY_SHADOW_OFFSET_Y,
+    FLOOR_SPRITE,
+    GAME_BG_COLOR,
+    LEMON_COLOR,
+    LEMON_SIZE,
+    LEMON_SPRITE,
+    PLASTIC_COLOR,
+    PLASTIC_RADIUS,
+    PLASTIC_SIZE,
+    PLASTIC_SPRITE,
+    PLASTIC_STRENGTH,
+    PLAYER_COLOR,
+    PLAYER_HITBOX_SCALE,
+    PLAYER_SIZE,
+    PLAYER_SPRITE,
+    PLAYER_SPRITE_BASE_ANGLE,
+    PLAYER_TURN_SPEED,
+    SHADOW_COLOR,
+    TILE_SIZE,
+    WALL_SHADOW_SIZE,
+)
+
+_TEXTURE_CACHE: dict[Path, arcade.Texture | None] = {}
+_EFFECT_TEXTURE_CACHE: dict[str, arcade.Texture] = {}
+
+
+def get_ring_texture(size: int = 128, thickness: int = 4) -> arcade.Texture:
+    """Return a cached white circle-ring texture (tintable via sprite.color)."""
+    key = f"ring_{size}_{thickness}"
+    if key not in _EFFECT_TEXTURE_CACHE:
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((1, 1, size - 2, size - 2), outline=(255, 255, 255, 255), width=thickness)
+        _EFFECT_TEXTURE_CACHE[key] = arcade.Texture(img)
+    return _EFFECT_TEXTURE_CACHE[key]
+
+
+def get_glow_texture(size: int = 128) -> arcade.Texture:
+    """Return a cached soft radial glow texture (tintable via sprite.color)."""
+    key = f"glow_{size}"
+    if key not in _EFFECT_TEXTURE_CACHE:
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        cx = size / 2
+        for step in range(12, 0, -1):
+            frac = step / 12.0
+            r = (size * 0.48) * frac
+            alpha = int(170 * (1.0 - frac) ** 1.4 + 20)
+            draw.ellipse((cx - r, cx - r, cx + r, cx + r), fill=(255, 255, 255, min(255, alpha)))
+        _EFFECT_TEXTURE_CACHE[key] = arcade.Texture(img)
+    return _EFFECT_TEXTURE_CACHE[key]
+
+
+def build_baked_floor_texture(level_map: list[str]) -> arcade.Texture:
+    """Pre-bake all static floor tiles + non-overlapping wall drop shadows into 1 opaque texture."""
+    rows = len(level_map)
+    cols = max((len(row) for row in level_map), default=0)
+    ts = TILE_SIZE
+    s = WALL_SHADOW_SIZE
+    w = cols * ts
+    h = rows * ts
+
+    if FLOOR_SPRITE.is_file():
+        with Image.open(FLOOR_SPRITE) as raw:
+            base_tile = raw.convert("RGB").resize((ts, ts), Image.Resampling.NEAREST)
+    else:
+        base_tile = Image.new("RGB", (ts, ts), GAME_BG_COLOR[:3])
+
+    alpha = SHADOW_COLOR[3] / 255.0
+    dark_tile = Image.blend(base_tile, Image.new("RGB", (ts, ts), SHADOW_COLOR[:3]), alpha)
+
+    top_strip = dark_tile.crop((0, 0, ts, s)) if s > 0 else None
+    left_strip = dark_tile.crop((0, 0, s, ts)) if s > 0 else None
+    left_trim = dark_tile.crop((0, s, s, ts)) if 0 < s < ts else None
+    corner_cap = dark_tile.crop((0, 0, s, s)) if s > 0 else None
+
+    bg_img = Image.new("RGB", (w, h), GAME_BG_COLOR[:3])
+
+    def is_wall(r: int, c: int) -> bool:
+        return 0 <= r < rows and 0 <= c < len(level_map[r]) and level_map[r][c] == "#"
+
+    for row_idx, row in enumerate(level_map):
+        py = row_idx * ts
+        for col_idx, cell in enumerate(row):
+            if cell == "#":
+                continue
+            px = col_idx * ts
+            bg_img.paste(base_tile, (px, py))
+            if s <= 0:
+                continue
+
+            wa = is_wall(row_idx - 1, col_idx)
+            wl = is_wall(row_idx, col_idx - 1)
+            wtl = is_wall(row_idx - 1, col_idx - 1)
+
+            if wa and top_strip is not None:
+                bg_img.paste(top_strip, (px, py))
+            if wl:
+                if wa and left_trim is not None:
+                    bg_img.paste(left_trim, (px, py + s))
+                elif not wa and left_strip is not None:
+                    bg_img.paste(left_strip, (px, py))
+            if wtl and not wa and not wl and corner_cap is not None:
+                bg_img.paste(corner_cap, (px, py))
+
+    return arcade.Texture(bg_img.convert("RGBA"))
+
+
+def load_custom_texture(path: Path | None) -> arcade.Texture | None:
+    """Load and cache a custom sprite texture, returning None if the file doesn't exist."""
+    if path is None:
+        return None
+    if path not in _TEXTURE_CACHE:
+        if path.is_file():
+            _TEXTURE_CACHE[path] = arcade.load_texture(
+                path,
+                hit_box_algorithm=arcade.hitbox.algo_bounding_box,
+            )
+        else:
+            _TEXTURE_CACHE[path] = None
+    return _TEXTURE_CACHE[path]
+
+
+def clear_texture_cache() -> None:
+    """Clear cached textures so edited or newly added sprite files reload on reset."""
+    _TEXTURE_CACHE.clear()
+
+
+def create_sprite(
+    image_path: Path | None,
+    width: float,
+    height: float,
+    center_x: float,
+    center_y: float,
+    fallback_color: tuple[int, int, int] | arcade.types.Color,
+    fallback_angle: float = 0.0,
+) -> arcade.Sprite:
+    """Create a sprite from a custom image if present, else fall back to a solid box."""
+    texture = load_custom_texture(image_path)
+    if texture is not None:
+        scale = (width / texture.width, height / texture.height)
+        return arcade.Sprite(
+            texture,
+            scale=scale,
+            center_x=center_x,
+            center_y=center_y,
+        )
+    return arcade.SpriteSolidColor(
+        int(width),
+        int(height),
+        center_x=center_x,
+        center_y=center_y,
+        color=fallback_color,
+        angle=fallback_angle,
+    )
+
+
+def _circle_hitbox_points(radius: float, sides: int = 8) -> tuple[tuple[float, float], ...]:
+    return tuple(
+        (
+            radius * math.cos(2 * math.pi * i / sides),
+            radius * math.sin(2 * math.pi * i / sides),
+        )
+        for i in range(sides)
+    )
+
+
+def create_player_sprite(
+    center_x: float,
+    center_y: float,
+    sprite_path: Path | None = PLAYER_SPRITE,
+    fallback_color: tuple[int, int, int] | arcade.types.Color = PLAYER_COLOR,
+) -> "PlayerSprite":
+    return PlayerSprite(
+        center_x=center_x,
+        center_y=center_y,
+        sprite_path=sprite_path,
+        fallback_color=fallback_color,
+    )
+
+
+class PlayerSprite(arcade.Sprite):
+    """Player sprite using a single image that rotates to face movement direction."""
+
+    def __init__(
+        self,
+        center_x: float,
+        center_y: float,
+        sprite_path: Path | None = PLAYER_SPRITE,
+        fallback_color: tuple[int, int, int] | arcade.types.Color = PLAYER_COLOR,
+    ):
+        texture = load_custom_texture(sprite_path)
+
+        if texture is not None:
+            super().__init__(
+                texture,
+                scale=(PLAYER_SIZE / texture.width, PLAYER_SIZE / texture.height),
+                center_x=center_x,
+                center_y=center_y,
+            )
+        else:
+            fallback = arcade.SpriteSolidColor(
+                PLAYER_SIZE,
+                PLAYER_SIZE,
+                center_x=center_x,
+                center_y=center_y,
+                color=fallback_color,
+            )
+            super().__init__(
+                fallback.texture,
+                center_x=center_x,
+                center_y=center_y,
+            )
+            self.color = fallback_color
+
+        # Use an inset circular hitbox so turning/rotating never snags corners on walls
+        radius = PLAYER_SIZE * (PLAYER_HITBOX_SCALE / 2.0)
+        self.hit_box = arcade.hitbox.RotatableHitBox(
+            _circle_hitbox_points(radius),
+            position=self.position,
+            scale=(1.0, 1.0),
+            angle=self.angle,
+        )
+        self.angle = PLAYER_SPRITE_BASE_ANGLE
+
+    def update_facing(self, vx: float, vy: float, delta_time: float) -> None:
+        if vx == 0 and vy == 0:
+            return
+
+        # Arcade 3.x angles are clockwise in degrees (0 = up, 90 = right, 180 = down, -90 = left)
+        target_angle = math.degrees(math.atan2(vx, vy)) + PLAYER_SPRITE_BASE_ANGLE
+        angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+        max_step = PLAYER_TURN_SPEED * delta_time
+        if abs(angle_diff) <= max_step:
+            self.angle = target_angle
+        else:
+            self.angle += math.copysign(max_step, angle_diff)
+
+
+_CARDINAL_DIRS = ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))
+
+
+def create_dog_sprite(
+    center_x: float,
+    center_y: float,
+    behavior: str = "roam",
+    speed_multiplier: float = 1.0,
+    chase_multiplier: float = 1.0,
+) -> "DogSprite":
+    return DogSprite(
+        center_x=center_x,
+        center_y=center_y,
+        behavior=behavior,
+        speed_multiplier=speed_multiplier,
+        chase_multiplier=chase_multiplier,
+    )
+
+
+class DogSprite(arcade.Sprite):
+    """Top-down hazard (patrolling/roaming dog, pulling plastic, or defeatable lemon)."""
+
+    def __init__(
+        self,
+        center_x: float,
+        center_y: float,
+        behavior: str = "roam",
+        speed_multiplier: float = 1.0,
+        chase_multiplier: float = 1.0,
+    ):
+        self.behavior = behavior
+        self.speed = DOG_SPEED * speed_multiplier
+        self.chase_range = DOG_CHASE_RANGE * chase_multiplier
+
+        if behavior == "horizontal":
+            self.dir_x, self.dir_y = 1.0, 0.0
+        elif behavior == "vertical":
+            self.dir_x, self.dir_y = 0.0, -1.0
+        elif behavior in ("plastic", "lemon"):
+            self.dir_x, self.dir_y = 0.0, 1.0
+            self.speed = 0.0
+        else:
+            self.dir_x, self.dir_y = 1.0, 0.0
+
+        self.defeatable_with_powerup = behavior == "lemon"
+        self.pull_radius = PLASTIC_RADIUS if behavior == "plastic" else 0.0
+        self.pull_strength = PLASTIC_STRENGTH * speed_multiplier if behavior == "plastic" else 0.0
+        self._pulse_phase = 0.0
+
+        if behavior == "plastic":
+            sprite_path = PLASTIC_SPRITE
+            width = height = PLASTIC_SIZE
+            fallback_color = PLASTIC_COLOR
+        elif behavior == "lemon":
+            sprite_path = LEMON_SPRITE
+            width = height = LEMON_SIZE
+            fallback_color = LEMON_COLOR
+        else:
+            sprite_path = DOG_SPRITE
+            width, height = DOG_WIDTH, DOG_HEIGHT
+            fallback_color = DOG_COLOR
+
+        texture = load_custom_texture(sprite_path)
+        if texture is not None:
+            super().__init__(
+                texture,
+                scale=(width / texture.width, height / texture.height),
+                center_x=center_x,
+                center_y=center_y,
+            )
+        else:
+            fallback = arcade.SpriteSolidColor(
+                width,
+                height,
+                center_x=center_x,
+                center_y=center_y,
+                color=fallback_color,
+            )
+            super().__init__(
+                fallback.texture,
+                center_x=center_x,
+                center_y=center_y,
+            )
+            self.color = fallback_color
+
+        # Slightly inset circular hitbox so dogs glide cleanly through corridors
+        self.collision_radius = min(width, height) * 0.42
+        self.hit_box = arcade.hitbox.RotatableHitBox(
+            _circle_hitbox_points(self.collision_radius),
+            position=self.position,
+            scale=(1.0, 1.0),
+            angle=self.angle,
+        )
+        self.angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + DOG_SPRITE_BASE_ANGLE
+
+    def _hits_wall(self, cx: float, cy: float, walls) -> bool:
+        if isinstance(walls, WallGrid):
+            return walls.collides_circle(cx, cy, self.collision_radius)
+        old_pos = self.position
+        self.position = (cx, cy)
+        blocked = bool(arcade.check_for_collision_with_list(self, walls))
+        self.position = old_pos
+        return blocked
+
+    def _can_move(self, dx: float, dy: float, dist: float, walls) -> bool:
+        return not self._hits_wall(self.center_x + dx * dist, self.center_y + dy * dist, walls)
+
+    def _choose_next_direction(
+        self,
+        walls,
+        player: arcade.Sprite | None,
+        probe_dist: float,
+    ) -> None:
+        if self.behavior in ("horizontal", "vertical"):
+            self.dir_x = -self.dir_x
+            self.dir_y = -self.dir_y
+            return
+
+        reverse = (-self.dir_x, -self.dir_y)
+        open_dirs = [d for d in _CARDINAL_DIRS if self._can_move(d[0], d[1], probe_dist, walls)]
+        if not open_dirs:
+            self.dir_x, self.dir_y = reverse
+            return
+
+        candidates = [d for d in open_dirs if d != reverse] or open_dirs
+
+        if player is not None:
+            to_px = player.center_x - self.center_x
+            to_py = player.center_y - self.center_y
+            dist_to_player = math.hypot(to_px, to_py)
+            if 0 < dist_to_player <= self.chase_range:
+                best = max(candidates, key=lambda d: d[0] * to_px + d[1] * to_py)
+                self.dir_x, self.dir_y = best
+                return
+
+        # Default roaming: prefer turning 90 degrees clockwise when blocked
+        clockwise = (self.dir_y, -self.dir_x)
+        counter_cw = (-self.dir_y, self.dir_x)
+        if clockwise in candidates:
+            self.dir_x, self.dir_y = clockwise
+        elif counter_cw in candidates:
+            self.dir_x, self.dir_y = counter_cw
+        else:
+            self.dir_x, self.dir_y = candidates[0]
+
+    def get_pull_force(self, target: arcade.Sprite) -> tuple[float, float]:
+        """Return (ax, ay) pull acceleration toward this plastic if target is within pull_radius."""
+        if self.pull_radius <= 0.0 or self.pull_strength <= 0.0:
+            return 0.0, 0.0
+
+        dx = self.center_x - target.center_x
+        dy = self.center_y - target.center_y
+        dist = math.hypot(dx, dy)
+        if dist <= 1e-3 or dist > self.pull_radius:
+            return 0.0, 0.0
+
+        # Stronger tug as the player gets closer
+        falloff = 0.35 + 0.65 * (1.0 - dist / self.pull_radius)
+        mag = self.pull_strength * falloff
+        return (dx / dist) * mag, (dy / dist) * mag
+
+    def update_ai(
+        self,
+        dt: float,
+        walls,
+        player: arcade.Sprite | None = None,
+    ) -> None:
+        if self.behavior == "lemon":
+            return
+
+        if self.behavior == "plastic":
+            self._pulse_phase = (self._pulse_phase + dt * 1.1) % 1.0
+            if player is not None:
+                dx = player.center_x - self.center_x
+                dy = player.center_y - self.center_y
+                dist = math.hypot(dx, dy)
+                if 0 < dist <= self.pull_radius:
+                    target_angle = math.degrees(math.atan2(dx, dy)) + DOG_SPRITE_BASE_ANGLE
+                    angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+                    max_turn = PLAYER_TURN_SPEED * 0.5 * dt
+                    if abs(angle_diff) <= max_turn:
+                        self.angle = target_angle
+                    else:
+                        self.angle += math.copysign(max_turn, angle_diff)
+                    return
+            self.angle = (self.angle + 45.0 * dt) % 360.0
+            return
+
+        step = self.speed * dt
+        old_x, old_y = self.center_x, self.center_y
+        new_x = old_x + self.dir_x * step
+        new_y = old_y + self.dir_y * step
+
+        if self._hits_wall(new_x, new_y, walls):
+            self._choose_next_direction(walls, player, max(step, 8.0))
+            new_x = old_x + self.dir_x * step
+            new_y = old_y + self.dir_y * step
+            if not self._hits_wall(new_x, new_y, walls):
+                self.position = (new_x, new_y)
+        else:
+            self.position = (new_x, new_y)
+
+        target_angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + DOG_SPRITE_BASE_ANGLE
+        angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+        if abs(angle_diff) > 0.1:
+            max_turn = PLAYER_TURN_SPEED * dt
+            if abs(angle_diff) <= max_turn:
+                self.angle = target_angle
+            else:
+                self.angle += math.copysign(max_turn, angle_diff)
+
+
+def create_cockroach_sprite(center_x: float, center_y: float) -> "CockroachSprite":
+    return CockroachSprite(center_x=center_x, center_y=center_y)
+
+
+class CockroachSprite(arcade.Sprite):
+    """Power-up cockroach that runs horizontally/vertically and turns away from the player at walls."""
+
+    def __init__(self, center_x: float, center_y: float):
+        self.speed = COCKROACH_SPEED
+        self.dir_x, self.dir_y = 1.0, 0.0
+
+        texture = load_custom_texture(COCKROACH_SPRITE)
+        if texture is not None:
+            super().__init__(
+                texture,
+                scale=(COCKROACH_WIDTH / texture.width, COCKROACH_HEIGHT / texture.height),
+                center_x=center_x,
+                center_y=center_y,
+            )
+        else:
+            fallback = arcade.SpriteSolidColor(
+                COCKROACH_WIDTH,
+                COCKROACH_HEIGHT,
+                center_x=center_x,
+                center_y=center_y,
+                color=COCKROACH_COLOR,
+            )
+            super().__init__(
+                fallback.texture,
+                center_x=center_x,
+                center_y=center_y,
+            )
+            self.color = COCKROACH_COLOR
+
+        self.collision_radius = max(COCKROACH_WIDTH, COCKROACH_HEIGHT) * 0.45
+        self.hit_box = arcade.hitbox.RotatableHitBox(
+            _circle_hitbox_points(self.collision_radius),
+            position=self.position,
+            scale=(1.0, 1.0),
+            angle=self.angle,
+        )
+        self.angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + COCKROACH_SPRITE_BASE_ANGLE
+
+    def _hits_wall(self, cx: float, cy: float, walls) -> bool:
+        if isinstance(walls, WallGrid):
+            return walls.collides_circle(cx, cy, self.collision_radius)
+        old_pos = self.position
+        self.position = (cx, cy)
+        blocked = bool(arcade.check_for_collision_with_list(self, walls))
+        self.position = old_pos
+        return blocked
+
+    def _can_move(self, dx: float, dy: float, dist: float, walls) -> bool:
+        return not self._hits_wall(self.center_x + dx * dist, self.center_y + dy * dist, walls)
+
+    def _choose_flee_direction(
+        self,
+        walls,
+        player: arcade.Sprite | None,
+        probe_dist: float,
+    ) -> None:
+        reverse = (-self.dir_x, -self.dir_y)
+        open_dirs = [d for d in _CARDINAL_DIRS if self._can_move(d[0], d[1], probe_dist, walls)]
+        if not open_dirs:
+            self.dir_x, self.dir_y = reverse
+            return
+
+        # Prefer turning (perpendicular) over immediately bouncing straight back if possible
+        candidates = [d for d in open_dirs if d != reverse] or open_dirs
+
+        if player is not None:
+            to_px = player.center_x - self.center_x
+            to_py = player.center_y - self.center_y
+            dist_to_player = math.hypot(to_px, to_py)
+            if 0 < dist_to_player <= COCKROACH_FLEE_RANGE:
+                # Pick the open direction pointing most away from the player
+                best = min(candidates, key=lambda d: d[0] * to_px + d[1] * to_py)
+                self.dir_x, self.dir_y = best
+                return
+
+        # When the player is far away, wander naturally around corners
+        clockwise = (self.dir_y, -self.dir_x)
+        counter_cw = (-self.dir_y, self.dir_x)
+        if clockwise in candidates:
+            self.dir_x, self.dir_y = clockwise
+        elif counter_cw in candidates:
+            self.dir_x, self.dir_y = counter_cw
+        else:
+            self.dir_x, self.dir_y = candidates[0]
+
+    def update_ai(
+        self,
+        dt: float,
+        walls,
+        player: arcade.Sprite | None = None,
+    ) -> None:
+        step = self.speed * dt
+        old_x, old_y = self.center_x, self.center_y
+        new_x = old_x + self.dir_x * step
+        new_y = old_y + self.dir_y * step
+
+        if self._hits_wall(new_x, new_y, walls):
+            self._choose_flee_direction(walls, player, max(step, 8.0))
+            new_x = old_x + self.dir_x * step
+            new_y = old_y + self.dir_y * step
+            if not self._hits_wall(new_x, new_y, walls):
+                self.position = (new_x, new_y)
+        else:
+            self.position = (new_x, new_y)
+
+        target_angle = (
+            math.degrees(math.atan2(self.dir_x, self.dir_y)) + COCKROACH_SPRITE_BASE_ANGLE
+        )
+        angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+        if abs(angle_diff) > 0.1:
+            max_turn = PLAYER_TURN_SPEED * 1.5 * dt
+            if abs(angle_diff) <= max_turn:
+                self.angle = target_angle
+            else:
+                self.angle += math.copysign(max_turn, angle_diff)
+
+
+class WallGrid:
+    """Fast O(1) tile-grid wall collision lookup for AI entities."""
+
+    def __init__(self, level_map: list[str], tile_size: int = TILE_SIZE):
+        self.rows = len(level_map)
+        self.cols = max((len(row) for row in level_map), default=0)
+        self.tile_size = tile_size
+        self.walls = {
+            (row_idx, col_idx)
+            for row_idx, row in enumerate(level_map)
+            for col_idx, ch in enumerate(row)
+            if ch == "#"
+        }
+
+    def collides_circle(self, cx: float, cy: float, radius: float) -> bool:
+        ts = self.tile_size
+        min_col = int((cx - radius) // ts)
+        max_col = int((cx + radius) // ts)
+        # Convert world Y (bottom=0) to grid row (top=0)
+        min_row = self.rows - 1 - int((cy + radius) // ts)
+        max_row = self.rows - 1 - int((cy - radius) // ts)
+
+        r2 = radius * radius
+        for r in range(min_row, max_row + 1):
+            if r < 0 or r >= self.rows:
+                return True
+            tile_bottom = (self.rows - 1 - r) * ts
+            tile_top = tile_bottom + ts
+            closest_y = tile_bottom if cy < tile_bottom else (tile_top if cy > tile_top else cy)
+            dy = cy - closest_y
+            dy2 = dy * dy
+            for c in range(min_col, max_col + 1):
+                if c < 0 or c >= self.cols:
+                    return True
+                if (r, c) not in self.walls:
+                    continue
+                tile_left = c * ts
+                tile_right = tile_left + ts
+                closest_x = tile_left if cx < tile_left else (tile_right if cx > tile_right else cx)
+                dx = cx - closest_x
+                if dx * dx + dy2 < r2:
+                    return True
+        return False
+
+
+def create_entity_shadow(entity: arcade.Sprite) -> arcade.Sprite:
+    """Create a silhouette drop-shadow sprite matching an entity's texture, scale, and angle."""
+    shadow = arcade.Sprite(
+        entity.texture,
+        scale=entity.scale,
+        center_x=entity.center_x + ENTITY_SHADOW_OFFSET_X,
+        center_y=entity.center_y + ENTITY_SHADOW_OFFSET_Y,
+        angle=entity.angle,
+    )
+    shadow.color = SHADOW_COLOR
+    return shadow
+
+
+def sync_entity_shadow(
+    shadow: arcade.Sprite,
+    entity: arcade.Sprite,
+    height_ratio: float = 0.0,
+) -> None:
+    """Keep a silhouette shadow locked to its entity's ground position, scaling down while airborne."""
+    new_x = entity.center_x + ENTITY_SHADOW_OFFSET_X
+    new_y = entity.center_y + ENTITY_SHADOW_OFFSET_Y
+    if shadow.center_x != new_x or shadow.center_y != new_y:
+        shadow.position = (new_x, new_y)
+    if shadow.angle != entity.angle:
+        shadow.angle = entity.angle
+
+    if height_ratio > 0.0:
+        shrink = max(0.65, 1.0 - 0.25 * height_ratio)
+        base_sx, base_sy = entity.scale
+        target_scale = (base_sx * shrink, base_sy * shrink)
+        target_alpha = int(SHADOW_COLOR[3] * max(0.5, 1.0 - 0.35 * height_ratio))
+    else:
+        target_scale = entity.scale
+        target_alpha = SHADOW_COLOR[3]
+
+    if shadow.scale != target_scale:
+        shadow.scale = target_scale
+    if shadow.alpha != target_alpha:
+        shadow.alpha = target_alpha
+
+
+def build_wall_shadows(level_map: list[str]) -> arcade.SpriteList:
+    """Build non-overlapping bottom-right drop shadows cast by walls onto adjacent floor tiles."""
+    shadows = arcade.SpriteList()
+    rows = len(level_map)
+    s = WALL_SHADOW_SIZE
+    if s <= 0:
+        return shadows
+
+    def is_wall(r: int, c: int) -> bool:
+        return 0 <= r < rows and 0 <= c < len(level_map[r]) and level_map[r][c] == "#"
+
+    for row_idx, row in enumerate(level_map):
+        tile_top = (rows - row_idx) * TILE_SIZE
+        for col_idx, cell in enumerate(row):
+            if cell == "#":
+                continue
+
+            tile_left = col_idx * TILE_SIZE
+            wall_above = is_wall(row_idx - 1, col_idx)
+            wall_left = is_wall(row_idx, col_idx - 1)
+            wall_top_left = is_wall(row_idx - 1, col_idx - 1)
+
+            if wall_above:
+                shadows.append(
+                    arcade.SpriteSolidColor(
+                        TILE_SIZE,
+                        s,
+                        center_x=tile_left + TILE_SIZE / 2,
+                        center_y=tile_top - s / 2,
+                        color=SHADOW_COLOR,
+                    )
+                )
+
+            if wall_left:
+                if wall_above:
+                    h = TILE_SIZE - s
+                    cy = tile_top - s - h / 2
+                else:
+                    h = TILE_SIZE
+                    cy = tile_top - TILE_SIZE / 2
+                if h > 0:
+                    shadows.append(
+                        arcade.SpriteSolidColor(
+                            s,
+                            h,
+                            center_x=tile_left + s / 2,
+                            center_y=cy,
+                            color=SHADOW_COLOR,
+                        )
+                    )
+
+            if wall_top_left and not wall_above and not wall_left:
+                shadows.append(
+                    arcade.SpriteSolidColor(
+                        s,
+                        s,
+                        center_x=tile_left + s / 2,
+                        center_y=tile_top - s / 2,
+                        color=SHADOW_COLOR,
+                    )
+                )
+
+    return shadows
