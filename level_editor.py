@@ -657,6 +657,19 @@ class LevelEditorView(arcade.View):
         if self.status_timer > 0.0:
             self.status_timer = max(0.0, self.status_timer - delta_time)
 
+        # Keep hover & drag painting live in WSLg fullscreen even when XWayland stalls motion events
+        from gamepad import gamepad
+
+        if self.window.fullscreen and gamepad.wsl_cursor is not None:
+            vx, vy = screen_to_virtual(self.gui_camera, self.window, 0.0, 0.0)
+            if (vx, vy) != self.hover_mouse:
+                self.hover_mouse = (vx, vy)
+                cell = self._cell_at(vx, vy)
+                self.hover_cell = cell
+                self._sync_hover_preview()
+                if cell is not None and self.painting_char is not None:
+                    self._paint_cell(cell[0], cell[1], self.painting_char)
+
     def on_mouse_motion(self, x: float, y: float, dx: float, dy: float):
         vx, vy = screen_to_virtual(self.gui_camera, self.window, x, y)
         self.hover_mouse = (vx, vy)
@@ -665,14 +678,6 @@ class LevelEditorView(arcade.View):
 
     def on_mouse_press(self, x: float, y: float, button: int, modifiers: int):
         vx, vy = screen_to_virtual(self.gui_camera, self.window, x, y)
-        vp = self.gui_camera.viewport.lbwh_int
-        fb = self.window.get_framebuffer_size()
-        print(
-            f"[Editor click] raw=({x:.1f},{y:.1f}) btn={button} "
-            f"win=({self.window.width},{self.window.height}) fb={fb} vp={vp} "
-            f"-> virtual=({vx:.1f},{vy:.1f})",
-            flush=True,
-        )
         self.hover_mouse = (vx, vy)
         self.hover_cell = self._cell_at(vx, vy)
         self._sync_hover_preview()

@@ -61,10 +61,20 @@ def screen_to_virtual(
     y: float,
 ) -> tuple[float, float]:
     """Convert window mouse coordinates (x, y) into virtual 1920x1080 coordinates."""
+    from gamepad import gamepad
+
     vp_x, vp_y, vp_w, vp_h = compute_viewport(window).lbwh_int
     fb_w, fb_h = window.get_framebuffer_size()
-    fx = x * (fb_w / max(1, window.width))
-    fy = y * (fb_h / max(1, window.height))
+
+    # Work around WSLg fullscreen XWayland bug that clamps X11 mouse coords to (w-1, 0)
+    if window.fullscreen and gamepad.wsl_cursor is not None:
+        mx, my, sw, sh = gamepad.wsl_cursor
+        fx = mx * (fb_w / max(1, sw))
+        fy = (sh - 1 - my) * (fb_h / max(1, sh))
+    else:
+        fx = x * (fb_w / max(1, window.width))
+        fy = y * (fb_h / max(1, window.height))
+
     vx = (fx - vp_x) * (VIRTUAL_WIDTH / max(1, vp_w))
     vy = (fy - vp_y) * (VIRTUAL_HEIGHT / max(1, vp_h))
     return float(vx), float(vy)

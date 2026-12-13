@@ -32,6 +32,15 @@ _XINPUT_BUTTON_MAP = (
 _WIN_XINPUT_SCRIPT = r"""
 import ctypes, sys, threading, time
 
+class POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+user32 = ctypes.windll.user32
+try:
+    user32.SetProcessDPIAware()
+except Exception:
+    pass
+
 class XINPUT_GAMEPAD(ctypes.Structure):
     _fields_ = [
         ("wButtons", ctypes.c_ushort),
@@ -64,12 +73,11 @@ for dll in ("xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"):
         pass
 
 if xinput is None:
-    print("ERR no xinput dll", flush=True)
-    sys.exit(1)
-
-xinput.XInputGetState.argtypes = [ctypes.c_uint32, ctypes.POINTER(XINPUT_STATE)]
-xinput.XInputGetState.restype = ctypes.c_uint32
-has_set_state = hasattr(xinput, "XInputSetState")
+    print("WARN no xinput dll", flush=True)
+else:
+    xinput.XInputGetState.argtypes = [ctypes.c_uint32, ctypes.POINTER(XINPUT_STATE)]
+    xinput.XInputGetState.restype = ctypes.c_uint32
+has_set_state = xinput is not None and hasattr(xinput, "XInputSetState")
 if has_set_state:
     xinput.XInputSetState.argtypes = [ctypes.c_uint32, ctypes.POINTER(XINPUT_VIBRATION)]
     xinput.XInputSetState.restype = ctypes.c_uint32
@@ -94,31 +102,42 @@ print("READY", flush=True)
 connected = [False, False, False, False]
 last_packet = [-1, -1, -1, -1]
 state = XINPUT_STATE()
+pt = POINT()
+last_cursor = None
 
 while True:
     now = time.monotonic()
-    for i in range(4):
-        if rumble_until[i] and now >= rumble_until[i]:
-            rumble_until[i] = 0.0
-            if has_set_state:
-                vib = XINPUT_VIBRATION(0, 0)
-                xinput.XInputSetState(i, ctypes.byref(vib))
+    if user32.GetCursorPos(ctypes.byref(pt)):
+        sw = user32.GetSystemMetrics(0)
+        sh = user32.GetSystemMetrics(1)
+        cur = (pt.x, pt.y, sw, sh)
+        if cur != last_cursor and sw > 0 and sh > 0:
+            last_cursor = cur
+            print(f"M {pt.x} {pt.y} {sw} {sh}", flush=True)
 
-        res = xinput.XInputGetState(i, ctypes.byref(state))
-        if res == 0:
-            if not connected[i]:
-                connected[i] = True
-                last_packet[i] = -1
-                print(f"C {i}", flush=True)
-            if state.dwPacketNumber != last_packet[i]:
-                last_packet[i] = state.dwPacketNumber
-                gp = state.Gamepad
-                print(f"S {i} {gp.wButtons} {gp.sThumbLX} {gp.sThumbLY}", flush=True)
-        else:
-            if connected[i]:
-                connected[i] = False
-                last_packet[i] = -1
-                print(f"D {i}", flush=True)
+    if xinput is not None:
+        for i in range(4):
+            if rumble_until[i] and now >= rumble_until[i]:
+                rumble_until[i] = 0.0
+                if has_set_state:
+                    vib = XINPUT_VIBRATION(0, 0)
+                    xinput.XInputSetState(i, ctypes.byref(vib))
+
+            res = xinput.XInputGetState(i, ctypes.byref(state))
+            if res == 0:
+                if not connected[i]:
+                    connected[i] = True
+                    last_packet[i] = -1
+                    print(f"C {i}", flush=True)
+                if state.dwPacketNumber != last_packet[i]:
+                    last_packet[i] = state.dwPacketNumber
+                    gp = state.Gamepad
+                    print(f"S {i} {gp.wButtons} {gp.sThumbLX} {gp.sThumbLY}", flush=True)
+            else:
+                if connected[i]:
+                    connected[i] = False
+                    last_packet[i] = -1
+                    print(f"D {i}", flush=True)
     time.sleep(1.0 / 120.0)
 """
 
@@ -162,10 +181,11 @@ class GamepadManager:
         self._dpad_nav_x: dict[int, int] = {}
         self._dpad_nav_y: dict[int, int] = {}
 
-        # WSL2 XInput bridge state
+        # WSL2 XInput + cursor bridge state
         self._wsl_proc: subprocess.Popen | None = None
         self._wsl_slots: dict[int, _WslXInputController] = {}
         self._wsl_queue: deque = deque()
+        self.wsl_cursor: tuple[int, int, int, int] | None = None
 
     def init(self, window: arcade.Window) -> None:
         self.window = window
@@ -249,7 +269,9 @@ class GamepadManager:
                 continue
             parts = line.split()
             tag = parts[0]
-            if tag == "C" and len(parts) == 2:
+            if tag == "M" and len(parts) == 5:
+                self.wsl_cursor = (int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]))
+            elif tag == "C" and len(parts) == 2:
                 self._wsl_queue.append(("connect", int(parts[1])))
             elif tag == "D" and len(parts) == 2:
                 self._wsl_queue.append(("disconnect", int(parts[1])))
