@@ -297,11 +297,12 @@ class GameView(arcade.View):
                     cockroach_shadow = create_entity_shadow(cockroach)
                     self.entity_shadows.append(cockroach_shadow)
                     self.cockroach_shadow_pairs.append((cockroach, cockroach_shadow))
-                elif cell in ("H", "V", "E", "S", "B"):
+                elif cell in ("H", "V", "E", "R", "S", "B"):
                     behavior = {
                         "H": "horizontal",
                         "V": "vertical",
                         "E": "roam",
+                        "R": "random",
                         "S": "plastic",
                         "B": "lemon",
                     }[cell]

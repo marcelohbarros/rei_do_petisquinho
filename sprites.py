@@ -1,5 +1,6 @@
 import math
 from pathlib import Path
+import random
 from PIL import Image, ImageDraw
 import arcade
 from config import (
@@ -13,6 +14,11 @@ from config import (
     DOG_CHASE_RANGE,
     DOG_COLOR,
     DOG_HEIGHT,
+    DOG_RANDOM_PAUSE,
+    DOG_RANDOM_RUN_MAX,
+    DOG_RANDOM_RUN_MIN,
+    DOG_RANDOM_TURN_MAX,
+    DOG_RANDOM_TURN_MIN,
     DOG_SPEED,
     DOG_SPRITE,
     DOG_SPRITE_BASE_ANGLE,
@@ -295,11 +301,21 @@ class DogSprite(arcade.Sprite):
             self.dir_x, self.dir_y = 1.0, 0.0
         elif behavior == "vertical":
             self.dir_x, self.dir_y = 0.0, -1.0
+        elif behavior == "random":
+            rad = math.radians(random.uniform(0.0, 360.0))
+            self.dir_x, self.dir_y = math.sin(rad), math.cos(rad)
         elif behavior in ("plastic", "lemon"):
             self.dir_x, self.dir_y = 0.0, 1.0
             self.speed = 0.0
         else:
             self.dir_x, self.dir_y = 1.0, 0.0
+
+        # State for "random" dog: runs in a random direction, stops ~1s for a small turn, resumes
+        self._rand_state = "running"
+        self._rand_timer = random.uniform(DOG_RANDOM_RUN_MIN, DOG_RANDOM_RUN_MAX)
+        self._turn_start_angle = 0.0
+        self._turn_delta = 0.0
+        self._turn_elapsed = 0.0
 
         self.defeatable_with_powerup = behavior == "lemon"
         self.pull_radius = PLASTIC_RADIUS if behavior == "plastic" else 0.0
@@ -418,6 +434,65 @@ class DogSprite(arcade.Sprite):
         mag = self.pull_strength * falloff
         return (dx / dist) * mag, (dy / dist) * mag
 
+    def _pick_random_open_direction(self, walls, probe_dist: float) -> None:
+        """Pick a random 360-degree direction that isn't immediately blocked by a wall."""
+        for _ in range(16):
+            rad = math.radians(random.uniform(0.0, 360.0))
+            dx, dy = math.sin(rad), math.cos(rad)
+            if self._can_move(dx, dy, probe_dist, walls):
+                self.dir_x, self.dir_y = dx, dy
+                return
+        self.dir_x, self.dir_y = -self.dir_x, -self.dir_y
+
+    def _update_random_dog(self, dt: float, walls) -> None:
+        if self._rand_state == "turning":
+            self._turn_elapsed += dt
+            progress = min(1.0, self._turn_elapsed / max(1e-3, DOG_RANDOM_PAUSE))
+            self.angle = self._turn_start_angle + self._turn_delta * progress
+
+            if self._turn_elapsed >= DOG_RANDOM_PAUSE:
+                heading = self._turn_start_angle + self._turn_delta - DOG_SPRITE_BASE_ANGLE
+                rad = math.radians(heading)
+                self.dir_x, self.dir_y = math.sin(rad), math.cos(rad)
+                if not self._can_move(self.dir_x, self.dir_y, max(self.speed * dt, 8.0), walls):
+                    self._pick_random_open_direction(walls, max(self.speed * dt, 8.0))
+                self._rand_state = "running"
+                self._rand_timer = random.uniform(DOG_RANDOM_RUN_MIN, DOG_RANDOM_RUN_MAX)
+            return
+
+        # Running phase
+        step = self.speed * dt
+        old_x, old_y = self.center_x, self.center_y
+        new_x = old_x + self.dir_x * step
+        new_y = old_y + self.dir_y * step
+
+        if self._hits_wall(new_x, new_y, walls):
+            self._pick_random_open_direction(walls, max(step, 8.0))
+            new_x = old_x + self.dir_x * step
+            new_y = old_y + self.dir_y * step
+            if not self._hits_wall(new_x, new_y, walls):
+                self.position = (new_x, new_y)
+        else:
+            self.position = (new_x, new_y)
+
+        target_angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + DOG_SPRITE_BASE_ANGLE
+        angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+        if abs(angle_diff) > 0.1:
+            max_turn = PLAYER_TURN_SPEED * dt
+            if abs(angle_diff) <= max_turn:
+                self.angle = target_angle
+            else:
+                self.angle += math.copysign(max_turn, angle_diff)
+
+        self._rand_timer -= dt
+        if self._rand_timer <= 0.0:
+            self._rand_state = "turning"
+            self._turn_elapsed = 0.0
+            self._turn_start_angle = self.angle
+            self._turn_delta = random.choice((-1.0, 1.0)) * random.uniform(
+                DOG_RANDOM_TURN_MIN, DOG_RANDOM_TURN_MAX
+            )
+
     def update_ai(
         self,
         dt: float,
@@ -425,6 +500,10 @@ class DogSprite(arcade.Sprite):
         player: arcade.Sprite | None = None,
     ) -> None:
         if self.behavior == "lemon":
+            return
+
+        if self.behavior == "random":
+            self._update_random_dog(dt, walls)
             return
 
         if self.behavior == "plastic":

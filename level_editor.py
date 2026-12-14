@@ -48,6 +48,7 @@ PALETTE_ITEMS = [
     {"char": "H", "key": "5", "label": "Dog H", "sprite": DOG_SPRITE, "color": DOG_COLOR, "badge": "H"},
     {"char": "V", "key": "6", "label": "Dog V", "sprite": DOG_SPRITE, "color": DOG_COLOR, "badge": "V"},
     {"char": "E", "key": "7", "label": "Dog E", "sprite": DOG_SPRITE, "color": DOG_COLOR, "badge": "E"},
+    {"char": "R", "key": "-", "label": "Dog R", "sprite": DOG_SPRITE, "color": DOG_COLOR, "badge": "R"},
     {"char": "S", "key": "8", "label": "Plastic", "sprite": PLASTIC_SPRITE, "color": PLASTIC_COLOR, "badge": ""},
     {"char": "B", "key": "9", "label": "Lemon", "sprite": LEMON_SPRITE, "color": LEMON_COLOR, "badge": ""},
     {"char": "C", "key": "0", "label": "Barata", "sprite": COCKROACH_SPRITE, "color": COCKROACH_COLOR, "badge": ""},
@@ -227,9 +228,9 @@ class LevelEditorView(arcade.View):
 
     def _build_palette(self):
         count = len(PALETTE_ITEMS)
-        slot_w = 158
+        slot_w = 148
         slot_h = 84
-        gap = 14
+        gap = 12
         total_w = count * slot_w + (count - 1) * gap
         start_x = (VIRTUAL_WIDTH - total_w) / 2
         bottom = 42
@@ -257,7 +258,7 @@ class LevelEditorView(arcade.View):
                 )
             elif item["char"] == "C":
                 icon = create_sprite(item["sprite"], 20, 40, icon_x, icon_y, item["color"])
-            elif item["char"] in ("H", "V", "E"):
+            elif item["char"] in ("H", "V", "E", "R"):
                 icon = create_sprite(item["sprite"], 30, 40, icon_x, icon_y, item["color"])
             else:
                 icon = create_sprite(
@@ -313,7 +314,7 @@ class LevelEditorView(arcade.View):
         ts = self.tile_px
         if ch == "C":
             return create_sprite(info["sprite"], ts * 0.40, ts * 0.80, cx, cy, info["color"])
-        if ch in ("H", "V", "E"):
+        if ch in ("H", "V", "E", "R"):
             return create_sprite(info["sprite"], ts * 0.68, ts * 0.90, cx, cy, info["color"])
         if ch == "G":
             return create_sprite(
@@ -722,15 +723,22 @@ class LevelEditorView(arcade.View):
             self._go_to_menu()
             return
 
-        # Tool selection via 1-9, 0, or Backspace/Delete for Eraser
-        if arcade.key.KEY_1 <= key <= arcade.key.KEY_9:
-            idx = key - arcade.key.KEY_1
-            if idx < len(PALETTE_ITEMS):
-                self.selected_char = PALETTE_ITEMS[idx]["char"]
-                self._sync_hover_preview()
-            return
-        if key == arcade.key.KEY_0:
-            self.selected_char = PALETTE_ITEMS[9]["char"]
+        # Tool selection via 1-9, 0, -, or Backspace/Delete for Eraser
+        key_to_char = {
+            arcade.key.KEY_1: "#",
+            arcade.key.KEY_2: ".",
+            arcade.key.KEY_3: "P",
+            arcade.key.KEY_4: "G",
+            arcade.key.KEY_5: "H",
+            arcade.key.KEY_6: "V",
+            arcade.key.KEY_7: "E",
+            arcade.key.KEY_8: "S",
+            arcade.key.KEY_9: "B",
+            arcade.key.KEY_0: "C",
+            arcade.key.MINUS: "R",
+        }
+        if key in key_to_char:
+            self.selected_char = key_to_char[key]
             self._sync_hover_preview()
             return
         if key in (arcade.key.BACKSPACE, arcade.key.DELETE):
