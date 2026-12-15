@@ -9,6 +9,7 @@ from config import (
     MENU_BG_COLOR,
     SETTINGS_FILE,
     SHOW_FPS,
+    TITLE_FONT_NAME,
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
     VSYNC,
@@ -67,7 +68,8 @@ class SettingsView(arcade.View):
             VIRTUAL_WIDTH / 2,
             VIRTUAL_HEIGHT * 0.80,
             arcade.color.WHITE,
-            font_size=64,
+            font_size=56,
+            font_name=TITLE_FONT_NAME,
             anchor_x="center",
         )
         self.items: list[tuple[str, str]] = []

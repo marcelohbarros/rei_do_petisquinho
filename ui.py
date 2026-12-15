@@ -2,9 +2,22 @@ import arcade
 from config import (
     TEXT_BORDER_COLOR,
     TEXT_BORDER_WIDTH,
+    UI_FONT_NAME,
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
 )
+
+_FONTS_LOADED = False
+
+
+def load_pixel_fonts() -> None:
+    """Load Arcade's built-in Kenney pixel-art fonts once."""
+    global _FONTS_LOADED
+    if _FONTS_LOADED:
+        return
+    arcade.load_font(":system:fonts/ttf/Kenney/Kenney_Mini_Square.ttf")
+    arcade.load_font(":system:fonts/ttf/Kenney/Kenney_Pixel_Square.ttf")
+    _FONTS_LOADED = True
 
 _OUTLINE_OFFSETS = (
     (-1, -1),
@@ -92,10 +105,12 @@ class OutlinedText:
         font_size: float = 12,
         border_width: int = TEXT_BORDER_WIDTH,
         border_color=TEXT_BORDER_COLOR,
+        font_name: str | tuple[str, ...] = UI_FONT_NAME,
         **kwargs,
     ):
         import pyglet.graphics
 
+        load_pixel_fonts()
         self._batch = pyglet.graphics.Batch()
         outline_group = pyglet.graphics.Group(order=0)
         fill_group = pyglet.graphics.Group(order=1)
@@ -107,6 +122,7 @@ class OutlinedText:
                 y + dy * border_width,
                 border_color,
                 font_size=font_size,
+                font_name=font_name,
                 batch=self._batch,
                 group=outline_group,
                 **kwargs,
@@ -119,6 +135,7 @@ class OutlinedText:
             y,
             color,
             font_size=font_size,
+            font_name=font_name,
             batch=self._batch,
             group=fill_group,
             **kwargs,

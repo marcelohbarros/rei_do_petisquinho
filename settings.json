@@ -1,8 +1,8 @@
 {
   "fullscreen": true,
-  "show_fps": true,
+  "show_fps": false,
   "vsync": true,
   "antialiasing": false,
-  "dev_mode": true,
+  "dev_mode": false,
   "dev_undefeatable": true
 }

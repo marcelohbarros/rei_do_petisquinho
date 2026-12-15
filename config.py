@@ -5,7 +5,7 @@ import arcade
 TILE_SIZE = 64
 PLAYER_SIZE = 64
 PLAYER_HITBOX_SCALE = 0.60  # hitbox diameter as a fraction of PLAYER_SIZE (smaller = smoother doorways)
-TREAT_SIZE = 64
+TREAT_SIZE = 16
 DOG_WIDTH = 48
 DOG_HEIGHT = 64
 CAMERA_ZOOM = 2.0  # 2x pixel-art zoom (each 64x64 sprite renders as 128x128 at 1080p)
@@ -18,6 +18,18 @@ PLAYER_JUMP_GRAVITY = 1500.0  # gravity pulling player back down (units/sec^2)
 PLAYER_JUMP_COOLDOWN = 0.20  # seconds after landing before next jump
 PLAYER_JUMP_CLEAR_HEIGHT = 12.0  # height above which player clears over dogs/plastics/lemons
 PLAYER_JUMP_SCALE_BOOST = 0.45  # max visual scale increase at jump peak
+FURNITURE_ELEVATION_RATIO = 0.50  # visual elevation/scale ratio when perched on chairs, beds, or tables
+PLAYER_MAX_LIVES = 7  # total lives shared across all levels
+PLAYER_HURT_INVINCIBLE_DURATION = 2.0  # seconds of invincibility after losing a life
+PLAYER_HURT_FLASH_DURATION = 0.45  # seconds of red screen flash after losing a life
+LEVEL_TRANSITION_CLOSE_DURATION = 0.55  # seconds for iris wipe to close on level clear
+LEVEL_TRANSITION_HOLD_DURATION = 0.15  # brief dark beat while next level loads
+LEVEL_TRANSITION_OPEN_DURATION = 0.55  # seconds for iris wipe to open on the next level
+HEART_SIZE = 36  # HUD heart icon size in virtual 1080p pixels
+HEART_SPACING = 44  # horizontal center-to-center spacing between hearts
+TREAT_BAR_ICON_SIZE = 34  # HUD treat icon size next to the treat bar
+TREAT_BAR_WIDTH = 256  # HUD treat progress bar width (aligns with the 7-heart bar)
+TREAT_BAR_HEIGHT = 26  # HUD treat progress bar height
 DOG_SPEED = 170.0  # base dog speed on Level 2 (pixels per second)
 DOG_SPEED_STEP_PER_LEVEL = 0.10  # +10% dog speed per level after Level 2
 DOG_CHASE_RANGE = 320.0  # distance at which roaming dogs turn toward the player
@@ -69,13 +81,32 @@ PLAYER_SPRITE = SPRITES_DIR / "player.png"
 PLAYER_SPRITE_BASE_ANGLE = 0.0
 WALL_SPRITE = SPRITES_DIR / "wall.png"
 TREAT_SPRITE = SPRITES_DIR / "treat.png"
+TREAT_BAR_ICON_SPRITE = SPRITES_DIR / "treat_1.png"
+TREAT_SPRITES = [
+    SPRITES_DIR / "treat_1.png",
+    SPRITES_DIR / "treat_2.png",
+    SPRITES_DIR / "treat_3.png",
+    SPRITES_DIR / "treat_4.png",
+    SPRITES_DIR / "treat_5.png",
+]
 FLOOR_SPRITE = SPRITES_DIR / "floor.png"
+KITCHEN_FLOOR_SPRITE = SPRITES_DIR / "floor_kitchen.png"
 DOG_SPRITE = SPRITES_DIR / "dog.png"
 DOG_SPRITE_BASE_ANGLE = 0.0
 PLASTIC_SPRITE = SPRITES_DIR / "plastic.png"
 LEMON_SPRITE = SPRITES_DIR / "lemon.png"
 COCKROACH_SPRITE = SPRITES_DIR / "cockroach.png"
 COCKROACH_SPRITE_BASE_ANGLE = 0.0
+HEART_FULL_SPRITE = SPRITES_DIR / "heart.png"
+HEART_EMPTY_SPRITE = SPRITES_DIR / "heart_empty.png"
+RUG_SPRITE = SPRITES_DIR / "rug.png"
+BED_SPRITE = SPRITES_DIR / "bed.png"
+TABLE_SPRITE = SPRITES_DIR / "table.png"
+CHAIR_SPRITE = SPRITES_DIR / "chair.png"
+SOFA_SPRITE = SPRITES_DIR / "sofa.png"
+BOX_SPRITE = SPRITES_DIR / "box.png"
+OVEN_SPRITE = SPRITES_DIR / "oven.png"
+COUNTER_SPRITE = SPRITES_DIR / "counter.png"
 MENU_BG_IMAGE = SPRITES_DIR / "menu.png"
 MENU_BG_DIM_ALPHA = 90  # subtle dark overlay (0-255) over menu_bg image for text readability
 
@@ -90,6 +121,15 @@ PLASTIC_COLOR = arcade.color.MEDIUM_VIOLET_RED
 PLASTIC_AURA_COLOR = (210, 70, 220)
 LEMON_COLOR = arcade.color.YELLOW_GREEN
 COCKROACH_COLOR = (139, 90, 43)
+RUG_COLOR = (162, 54, 62)
+BED_COLOR = (76, 146, 178)
+TABLE_COLOR = (176, 114, 62)
+CHAIR_COLOR = (182, 78, 68)
+SOFA_COLOR = (92, 140, 102)
+BOX_COLOR = (192, 142, 88)
+OVEN_COLOR = (188, 194, 202)
+COUNTER_COLOR = (218, 212, 200)
+KITCHEN_FLOOR_COLOR = (224, 232, 236)
 POWERUP_GLOW_COLOR = (255, 225, 50)
 SHADOW_COLOR = (0, 0, 0, 100)
 WALL_SHADOW_SIZE = 10  # thickness of wall drop shadows in world pixels
@@ -97,6 +137,8 @@ ENTITY_SHADOW_OFFSET_X = 6
 ENTITY_SHADOW_OFFSET_Y = -6
 TEXT_BORDER_WIDTH = 2
 TEXT_BORDER_COLOR = arcade.color.BLACK
+UI_FONT_NAME = "Kenney Mini Square"
+TITLE_FONT_NAME = "Kenney Pixel Square"
 
 # Playable Characters (drop player.png, player_2.png .. player_5.png into assets/sprites/)
 CHARACTERS = [

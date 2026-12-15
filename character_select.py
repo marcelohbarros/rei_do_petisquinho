@@ -5,6 +5,7 @@ from config import (
     MENU_BG_COLOR,
     PIXELATED_SPRITES,
     PLAYER_SIZE,
+    TITLE_FONT_NAME,
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
 )
@@ -83,7 +84,8 @@ class CharacterSelectView(arcade.View):
             VIRTUAL_WIDTH / 2,
             VIRTUAL_HEIGHT * 0.80,
             arcade.color.WHITE,
-            font_size=60,
+            font_size=52,
+            font_name=TITLE_FONT_NAME,
             anchor_x="center",
         )
         self.level_text = OutlinedText(

@@ -1,21 +1,39 @@
 from PIL import Image, ImageDraw
 import arcade
 from config import (
+    BED_COLOR,
+    BED_SPRITE,
+    BOX_COLOR,
+    BOX_SPRITE,
+    CHAIR_COLOR,
+    CHAIR_SPRITE,
     COCKROACH_COLOR,
     COCKROACH_SPRITE,
+    COUNTER_COLOR,
+    COUNTER_SPRITE,
     DOG_COLOR,
     DOG_SPRITE,
     FLOOR_SPRITE,
     GAME_BG_COLOR,
+    KITCHEN_FLOOR_COLOR,
+    KITCHEN_FLOOR_SPRITE,
     LEMON_COLOR,
     LEMON_SPRITE,
     LEVELS_DIR,
     MENU_BG_COLOR,
+    OVEN_COLOR,
+    OVEN_SPRITE,
     PIXELATED_SPRITES,
     PLASTIC_COLOR,
     PLASTIC_SPRITE,
     PLAYER_COLOR,
     PLAYER_SPRITE,
+    RUG_COLOR,
+    RUG_SPRITE,
+    SOFA_COLOR,
+    SOFA_SPRITE,
+    TABLE_COLOR,
+    TABLE_SPRITE,
     TREAT_COLOR,
     TREAT_SPRITE,
     VIRTUAL_HEIGHT,
@@ -24,7 +42,7 @@ from config import (
     WALL_SPRITE,
 )
 from game import GameView, get_available_levels, load_level_map
-from sprites import clear_texture_cache, create_sprite
+from sprites import clear_texture_cache, create_sprite, find_decor_blocks
 from ui import (
     OutlinedText,
     create_virtual_camera,
@@ -52,8 +70,18 @@ PALETTE_ITEMS = [
     {"char": "S", "key": "8", "label": "Plastic", "sprite": PLASTIC_SPRITE, "color": PLASTIC_COLOR, "badge": ""},
     {"char": "B", "key": "9", "label": "Lemon", "sprite": LEMON_SPRITE, "color": LEMON_COLOR, "badge": ""},
     {"char": "C", "key": "0", "label": "Barata", "sprite": COCKROACH_SPRITE, "color": COCKROACH_COLOR, "badge": ""},
+    {"char": "U", "key": "U", "label": "Rug", "sprite": RUG_SPRITE, "color": RUG_COLOR, "badge": ""},
+    {"char": "D", "key": "I", "label": "Bed", "sprite": BED_SPRITE, "color": BED_COLOR, "badge": ""},
+    {"char": "T", "key": "O", "label": "Table", "sprite": TABLE_SPRITE, "color": TABLE_COLOR, "badge": ""},
+    {"char": "K", "key": "K", "label": "Chair", "sprite": CHAIR_SPRITE, "color": CHAIR_COLOR, "badge": ""},
+    {"char": "F", "key": "F", "label": "Sofa", "sprite": SOFA_SPRITE, "color": SOFA_COLOR, "badge": ""},
+    {"char": "X", "key": "X", "label": "Box", "sprite": BOX_SPRITE, "color": BOX_COLOR, "badge": ""},
+    {"char": "O", "key": "J", "label": "Oven", "sprite": OVEN_SPRITE, "color": OVEN_COLOR, "badge": ""},
+    {"char": "M", "key": "M", "label": "Counter", "sprite": COUNTER_SPRITE, "color": COUNTER_COLOR, "badge": ""},
+    {"char": "L", "key": "L", "label": "Tile", "sprite": KITCHEN_FLOOR_SPRITE, "color": KITCHEN_FLOOR_COLOR, "badge": ""},
 ]
 PALETTE_BY_CHAR = {item["char"]: item for item in PALETTE_ITEMS}
+DECOR_CHARS = frozenset({"U", "D", "T", "K", "F", "X", "O", "M"})
 
 BAR_BG = (24, 30, 38)
 BTN_BG = (48, 60, 74)
@@ -133,6 +161,7 @@ class LevelEditorView(arcade.View):
 
         # Per-cell sprite tracking for instant O(1) painting
         self.floor_sprites = arcade.SpriteList()
+        self.decor_sprites = arcade.SpriteList()
         self.tile_sprites = arcade.SpriteList()
         self.cell_floor_map: dict[tuple[int, int], arcade.Sprite] = {}
         self.cell_item_map: dict[tuple[int, int], arcade.Sprite] = {}
@@ -228,12 +257,12 @@ class LevelEditorView(arcade.View):
 
     def _build_palette(self):
         count = len(PALETTE_ITEMS)
-        slot_w = 148
-        slot_h = 84
-        gap = 12
+        slot_w = 88
+        slot_h = 88
+        gap = 5
         total_w = count * slot_w + (count - 1) * gap
         start_x = (VIRTUAL_WIDTH - total_w) / 2
-        bottom = 42
+        bottom = 38
 
         self.palette_rects.clear()
         self.palette_sprites = arcade.SpriteList()
@@ -246,9 +275,9 @@ class LevelEditorView(arcade.View):
             left = start_x + i * (slot_w + gap)
             self.palette_rects.append((left, bottom, slot_w, slot_h))
 
-            icon_size = 40
-            icon_x = left + 30
-            icon_y = bottom + slot_h / 2
+            icon_size = 34
+            icon_x = left + slot_w / 2
+            icon_y = bottom + slot_h * 0.56
             if item["char"] == ".":
                 icon = arcade.Sprite(
                     eraser_tex,
@@ -256,10 +285,12 @@ class LevelEditorView(arcade.View):
                     center_x=icon_x,
                     center_y=icon_y,
                 )
-            elif item["char"] == "C":
-                icon = create_sprite(item["sprite"], 20, 40, icon_x, icon_y, item["color"])
+            elif item["char"] in ("C", "D"):
+                icon = create_sprite(item["sprite"], 18, 36, icon_x, icon_y, item["color"])
+            elif item["char"] in ("T", "F"):
+                icon = create_sprite(item["sprite"], 44, 22, icon_x, icon_y, item["color"])
             elif item["char"] in ("H", "V", "E", "R"):
-                icon = create_sprite(item["sprite"], 30, 40, icon_x, icon_y, item["color"])
+                icon = create_sprite(item["sprite"], 27, 36, icon_x, icon_y, item["color"])
             else:
                 icon = create_sprite(
                     item["sprite"],
@@ -275,21 +306,22 @@ class LevelEditorView(arcade.View):
             self.palette_keys.append(
                 OutlinedText(
                     f"[{item['key']}]",
-                    left + 58,
-                    bottom + slot_h - 32,
+                    left + 5,
+                    bottom + slot_h - 18,
                     arcade.color.GOLD,
-                    font_size=17,
+                    font_size=11,
                     border_width=1,
                 )
             )
             self.palette_labels.append(
                 OutlinedText(
                     item["label"],
-                    left + 58,
-                    bottom + 18,
+                    left + slot_w / 2,
+                    bottom + 10,
                     arcade.color.WHITE,
-                    font_size=19,
+                    font_size=12,
                     border_width=1,
+                    anchor_x="center",
                 )
             )
 
@@ -309,7 +341,7 @@ class LevelEditorView(arcade.View):
 
     def _make_cell_sprite(self, ch: str, cx: float, cy: float) -> arcade.Sprite | None:
         info = PALETTE_BY_CHAR.get(ch)
-        if info is None or ch == ".":
+        if info is None or ch == "." or ch in DECOR_CHARS:
             return None
         ts = self.tile_px
         if ch == "C":
@@ -321,6 +353,57 @@ class LevelEditorView(arcade.View):
                 info["sprite"], ts * 0.85, ts * 0.85, cx, cy, info["color"], fallback_angle=45
             )
         return create_sprite(info["sprite"], ts, ts, cx, cy, info["color"])
+
+    def _rebuild_decor_sprites(self) -> None:
+        """Render merged multi-tile rugs, beds, tables, and chairs on the editor canvas."""
+        self.decor_sprites = arcade.SpriteList()
+        rows = len(self.grid)
+        ts = self.tile_px
+        rug_blocks, furniture_blocks = find_decor_blocks(self.grid)
+
+        for r, c, wt, ht in rug_blocks:
+            cx = self.grid_left + (c + wt / 2.0) * ts
+            cy = self.grid_bottom + (rows - r - ht / 2.0) * ts
+            self.decor_sprites.append(
+                create_sprite(RUG_SPRITE, wt * ts, ht * ts, cx, cy, RUG_COLOR)
+            )
+
+        def _grid_ch(rr: int, cc: int) -> str:
+            if 0 <= rr < rows and 0 <= cc < len(self.grid[rr]):
+                return self.grid[rr][cc]
+            return ""
+
+        spec = {
+            "D": (BED_SPRITE, BED_COLOR),
+            "T": (TABLE_SPRITE, TABLE_COLOR),
+            "K": (CHAIR_SPRITE, CHAIR_COLOR),
+            "F": (SOFA_SPRITE, SOFA_COLOR),
+            "X": (BOX_SPRITE, BOX_COLOR),
+            "O": (OVEN_SPRITE, OVEN_COLOR),
+            "M": (COUNTER_SPRITE, COUNTER_COLOR),
+        }
+        for ch, r, c, wt, ht in furniture_blocks:
+            path, color = spec[ch]
+            cx = self.grid_left + (c + wt / 2.0) * ts
+            cy = self.grid_bottom + (rows - r - ht / 2.0) * ts
+            if ch == "D" and (wt, ht) == (2, 1):
+                sp = create_sprite(path, ts, ts * 2, cx, cy, color)
+                sp.angle = -90.0
+            elif ch in ("T", "F") and (wt, ht) == (1, 2):
+                sp = create_sprite(path, ts * 2, ts, cx, cy, color)
+                sp.angle = 90.0
+            else:
+                sp = create_sprite(path, wt * ts, ht * ts, cx, cy, color)
+            if ch == "K":
+                if _grid_ch(r + 1, c) == "T":
+                    sp.angle = 0.0
+                elif _grid_ch(r - 1, c) == "T":
+                    sp.angle = 180.0
+                elif _grid_ch(r, c + 1) == "T":
+                    sp.angle = -90.0
+                elif _grid_ch(r, c - 1) == "T":
+                    sp.angle = 90.0
+            self.decor_sprites.append(sp)
 
     def _sync_cell_visual(self, r: int, c: int) -> None:
         """Update only cell (r, c)'s floor, item sprite, and badge in O(1)."""
@@ -428,6 +511,7 @@ class LevelEditorView(arcade.View):
         for r in range(rows):
             for c in range(cols):
                 self._sync_cell_visual(r, c)
+        self._rebuild_decor_sprites()
 
     def _sync_hover_preview(self):
         if self.hover_cell is None:
@@ -451,6 +535,15 @@ class LevelEditorView(arcade.View):
                     center_x=cx,
                     center_y=cy,
                 )
+            elif self.selected_char in DECOR_CHARS:
+                info = PALETTE_BY_CHAR[self.selected_char]
+                ts = self.tile_px
+                if self.selected_char == "D":
+                    sp = create_sprite(info["sprite"], ts * 0.5, ts, cx, cy, info["color"])
+                elif self.selected_char in ("T", "F"):
+                    sp = create_sprite(info["sprite"], ts, ts * 0.5, cx, cy, info["color"])
+                else:
+                    sp = create_sprite(info["sprite"], ts, ts, cx, cy, info["color"])
             else:
                 sp = self._make_cell_sprite(self.selected_char, cx, cy)
             if sp is not None:
@@ -501,7 +594,8 @@ class LevelEditorView(arcade.View):
                 self._set_status("Outer border must stay walls (#)", arcade.color.LIGHT_YELLOW, 1.5)
                 return
 
-        if self.grid[r][c] == ch:
+        prev_ch = self.grid[r][c]
+        if prev_ch == ch:
             return
 
         # Enforce a single Player start ('P')
@@ -512,8 +606,28 @@ class LevelEditorView(arcade.View):
                         self.grid[rr][cc] = "."
                         self._sync_cell_visual(rr, cc)
 
-        self.grid[r][c] = ch
-        self._sync_cell_visual(r, c)
+        # Stamp full multi-tile footprint on empty interior floor when placing Rug/Bed/Table/Sofa
+        footprint = {"U": (2, 2), "D": (1, 2), "T": (2, 1), "F": (2, 1)}.get(ch)
+        painted = [(r, c)]
+        if footprint is not None and prev_ch == ".":
+            fw, fh = footprint
+            extra = [
+                (r + dr, c + dc)
+                for dr in range(fh)
+                for dc in range(fw)
+                if not (dr == 0 and dc == 0)
+            ]
+            if all(
+                0 < rr < rows - 1 and 0 < cc < cols - 1 and self.grid[rr][cc] == "."
+                for rr, cc in extra
+            ):
+                painted.extend(extra)
+
+        for rr, cc in painted:
+            self.grid[rr][cc] = ch
+            self._sync_cell_visual(rr, cc)
+        if prev_ch in DECOR_CHARS or ch in DECOR_CHARS:
+            self._rebuild_decor_sprites()
         self.dirty = True
         self._refresh_header()
 
@@ -736,6 +850,15 @@ class LevelEditorView(arcade.View):
             arcade.key.KEY_9: "B",
             arcade.key.KEY_0: "C",
             arcade.key.MINUS: "R",
+            arcade.key.U: "U",
+            arcade.key.I: "D",
+            arcade.key.O: "T",
+            arcade.key.K: "K",
+            arcade.key.F: "F",
+            arcade.key.X: "X",
+            arcade.key.J: "O",
+            arcade.key.M: "M",
+            arcade.key.L: "L",
         }
         if key in key_to_char:
             self.selected_char = key_to_char[key]
@@ -809,6 +932,7 @@ class LevelEditorView(arcade.View):
 
             # Map grid sprites
             self.floor_sprites.draw(pixelated=PIXELATED_SPRITES)
+            self.decor_sprites.draw(pixelated=PIXELATED_SPRITES)
             self.tile_sprites.draw(pixelated=PIXELATED_SPRITES)
             for badge in self.cell_badge_map.values():
                 badge.draw()

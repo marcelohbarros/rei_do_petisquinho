@@ -1,35 +1,69 @@
 import math
 from pathlib import Path
+import random
 import time
 import arcade
 from config import (
+    BED_COLOR,
+    BED_SPRITE,
+    BOX_COLOR,
+    BOX_SPRITE,
     CAMERA_ZOOM,
+    CHAIR_COLOR,
+    CHAIR_SPRITE,
     CHARACTERS,
+    COCKROACH_COLOR,
     COCKROACH_DURATION,
+    COCKROACH_HEIGHT,
     COCKROACH_SPEED_MULT,
+    COCKROACH_SPRITE,
+    COCKROACH_WIDTH,
+    COUNTER_COLOR,
+    COUNTER_SPRITE,
     DOG_CHASE_STEP_PER_LEVEL,
     DOG_SPEED_STEP_PER_LEVEL,
     FPS_UPDATE_INTERVAL,
+    FURNITURE_ELEVATION_RATIO,
     GAME_BG_COLOR,
+    HEART_SIZE,
+    HEART_SPACING,
+    LEVEL_TRANSITION_CLOSE_DURATION,
+    LEVEL_TRANSITION_HOLD_DURATION,
+    LEVEL_TRANSITION_OPEN_DURATION,
     LEVELS_DIR,
     MAX_DELTA_TIME,
+    OVEN_COLOR,
+    OVEN_SPRITE,
     PIXELATED_SPRITES,
     PLASTIC_AIR_FACTOR,
     PLASTIC_AURA_COLOR,
     PLAYER_ACCELERATION,
     PLAYER_FRICTION,
+    PLAYER_HURT_FLASH_DURATION,
+    PLAYER_HURT_INVINCIBLE_DURATION,
     PLAYER_JUMP_CLEAR_HEIGHT,
     PLAYER_JUMP_COOLDOWN,
     PLAYER_JUMP_GRAVITY,
     PLAYER_JUMP_SCALE_BOOST,
     PLAYER_JUMP_SPEED,
+    PLAYER_MAX_LIVES,
     PLAYER_SIZE,
     PLAYER_SPEED,
     POWERUP_GLOW_COLOR,
+    SOFA_COLOR,
+    SOFA_SPRITE,
+    TABLE_COLOR,
+    TABLE_SPRITE,
     TILE_SIZE,
+    TITLE_FONT_NAME,
+    TREAT_BAR_HEIGHT,
+    TREAT_BAR_ICON_SIZE,
+    TREAT_BAR_ICON_SPRITE,
+    TREAT_BAR_WIDTH,
     TREAT_COLOR,
     TREAT_SIZE,
     TREAT_SPRITE,
+    TREAT_SPRITES,
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
     WALL_COLOR,
@@ -46,7 +80,10 @@ from sprites import (
     create_entity_shadow,
     create_player_sprite,
     create_sprite,
+    find_decor_blocks,
     get_glow_texture,
+    get_heart_textures,
+    get_iris_mask_texture,
     get_ring_texture,
     sync_entity_shadow,
 )
@@ -79,9 +116,11 @@ class GameView(arcade.View):
         self.bg_rect: arcade.Rect | None = None
         self.aura_sprites = arcade.SpriteList()
         self.glow_sprites = arcade.SpriteList()
+        self.furniture_shadows = arcade.SpriteList()
         self.entity_shadows = arcade.SpriteList()
         self.player_list = arcade.SpriteList()
         self.walls = arcade.SpriteList(use_spatial_hash=True)
+        self.furniture = arcade.SpriteList(use_spatial_hash=True)
         self.treats = arcade.SpriteList(use_spatial_hash=True)
         self.cockroaches = arcade.SpriteList()
         self.dogs = arcade.SpriteList()
@@ -95,16 +134,30 @@ class GameView(arcade.View):
         self.cockroach_shadow_pairs: list[tuple[arcade.Sprite, arcade.Sprite]] = []
         self.treat_shadows: dict[arcade.Sprite, arcade.Sprite] = {}
         self.wall_grid: WallGrid | None = None
-        self.physics_engine = None
+        self.ground_physics = None
+        self.air_physics = None
         self._perf_upd_ms = 0.0
         self._perf_drw_ms = 0.0
         self.level_number = 1
         self.total_levels = len(get_available_levels()) or 1
-        self.state = "playing"  # playing | level_complete | victory | game_over
+        self.state = "playing"  # playing | transition | victory | game_over
+        self._transition_phase = ""  # closing | hold | opening
+        self._transition_timer = 0.0
+        self._transition_next_level = 1
+        self._transition_center = (VIRTUAL_WIDTH / 2, VIRTUAL_HEIGHT / 2)
+        iris_tex, self._iris_hole_ratio = get_iris_mask_texture()
+        self._iris_sprite = arcade.Sprite(
+            iris_tex,
+            center_x=VIRTUAL_WIDTH / 2,
+            center_y=VIRTUAL_HEIGHT / 2,
+        )
+        self._iris_sprites = arcade.SpriteList()
+        self._iris_sprites.append(self._iris_sprite)
         self.map_width = 0
         self.map_height = 0
         self.score = 0
         self.total_treats = 0
+        self.lives = PLAYER_MAX_LIVES
 
         self.held_keys = set()
         self.vel_x = 0.0
@@ -113,32 +166,42 @@ class GameView(arcade.View):
         self.jump_vz = 0.0
         self.jump_cooldown = 0.0
         self.jump_peak = (PLAYER_JUMP_SPEED ** 2) / (2.0 * PLAYER_JUMP_GRAVITY)
+        self.on_furniture = False
+        self._furniture_elev = 0.0
         self.powerup_timer = 0.0
         self._powerup_pulse = 0.0
-        self._powerup_last_label = ""
+        self.invincible_timer = 0.0
+        self.hurt_flash_timer = 0.0
+        self._heart_pulse = 0.0
+        self.heart_sprites = arcade.SpriteList()
+        self._heart_full_tex: arcade.Texture | None = None
+        self._heart_empty_tex: arcade.Texture | None = None
+        self._treat_bar_fill = 0.0
+        self._treat_pop_timer = 0.0
+        self.treat_icon_sprites = arcade.SpriteList()
+        self.treat_bar_icon: arcade.Sprite | None = None
+        self._treat_icon_base_scale = (1.0, 1.0)
+        self.powerup_icon_sprites = arcade.SpriteList()
+        self.powerup_bar_icon: arcade.Sprite | None = None
+        self._powerup_icon_base_scale = (1.0, 1.0)
+        self._build_heart_bar()
+        self._build_treat_bar_icon()
+        self._build_powerup_bar_icon()
 
-        self.hud_text = OutlinedText(
-            "Level 1 / 1   |   Petiscos: 0 / 0",
+        self.dev_text = OutlinedText(
+            "",
             30,
-            VIRTUAL_HEIGHT - 56,
-            arcade.color.WHITE,
-            font_size=32,
+            VIRTUAL_HEIGHT - 92,
+            arcade.color.GOLD,
+            font_size=20,
         )
         self.fps_text = OutlinedText(
             "FPS: --",
             VIRTUAL_WIDTH - 30,
-            VIRTUAL_HEIGHT - 56,
+            VIRTUAL_HEIGHT - 92,
             arcade.color.LIGHT_GRAY,
-            font_size=26,
+            font_size=22,
             anchor_x="right",
-        )
-        self.powerup_text = OutlinedText(
-            "POWER 10.0s",
-            VIRTUAL_WIDTH / 2,
-            VIRTUAL_HEIGHT - 44,
-            arcade.color.GOLD,
-            font_size=24,
-            anchor_x="center",
         )
         self._fps_timer = 0.0
         self._fps_frames = 0
@@ -147,7 +210,8 @@ class GameView(arcade.View):
             VIRTUAL_WIDTH / 2,
             VIRTUAL_HEIGHT / 2 + 24,
             arcade.color.GOLD,
-            font_size=52,
+            font_size=48,
+            font_name=TITLE_FONT_NAME,
             anchor_x="center",
         )
         self.sub_banner_text = OutlinedText(
@@ -167,28 +231,122 @@ class GameView(arcade.View):
     def is_undefeatable(self) -> bool:
         return settings.dev_mode and settings.dev_undefeatable
 
+    def _build_heart_bar(self):
+        self._heart_full_tex, self._heart_empty_tex = get_heart_textures()
+        self.heart_sprites = arcade.SpriteList()
+        start_x = 30 + HEART_SIZE / 2
+        y = VIRTUAL_HEIGHT - 44
+        for i in range(PLAYER_MAX_LIVES):
+            heart = arcade.Sprite(
+                self._heart_full_tex,
+                center_x=start_x + i * HEART_SPACING,
+                center_y=y,
+            )
+            self.heart_sprites.append(heart)
+        self._sync_hearts()
+
+    def _build_treat_bar_icon(self):
+        self.treat_icon_sprites = arcade.SpriteList()
+        bar_left = VIRTUAL_WIDTH - 30 - TREAT_BAR_WIDTH
+        icon_cx = bar_left - 10 - TREAT_BAR_ICON_SIZE / 2
+        icon_path = TREAT_BAR_ICON_SPRITE if TREAT_BAR_ICON_SPRITE.is_file() else TREAT_SPRITE
+        icon = create_sprite(
+            icon_path,
+            TREAT_BAR_ICON_SIZE,
+            TREAT_BAR_ICON_SIZE,
+            icon_cx,
+            VIRTUAL_HEIGHT - 44,
+            TREAT_COLOR,
+            fallback_angle=45,
+        )
+        self.treat_bar_icon = icon
+        self._treat_icon_base_scale = icon.scale
+        self.treat_icon_sprites.append(icon)
+
+    def _build_powerup_bar_icon(self):
+        self.powerup_icon_sprites = arcade.SpriteList()
+        icon_h = 40
+        icon_w = max(16, round(icon_h * (COCKROACH_WIDTH / max(1, COCKROACH_HEIGHT))))
+        bar_w = 360
+        gap = 12
+        total_w = icon_w + gap + bar_w
+        icon_cx = (VIRTUAL_WIDTH - total_w) / 2 + icon_w / 2
+        icon = create_sprite(
+            COCKROACH_SPRITE,
+            icon_w,
+            icon_h,
+            icon_cx,
+            VIRTUAL_HEIGHT - 44,
+            COCKROACH_COLOR,
+        )
+        self.powerup_bar_icon = icon
+        self._powerup_icon_base_scale = icon.scale
+        self.powerup_icon_sprites.append(icon)
+
+    def _sync_hearts(self):
+        if not self.heart_sprites or self._heart_full_tex is None or self._heart_empty_tex is None:
+            return
+        for i, heart in enumerate(self.heart_sprites):
+            tex = self._heart_full_tex if i < self.lives else self._heart_empty_tex
+            if heart.texture is not tex:
+                heart.texture = tex
+            heart.scale = (HEART_SIZE / tex.width, HEART_SIZE / tex.height)
+
+    def _update_heart_animation(self, dt: float):
+        if not self.heart_sprites:
+            return
+        needs_anim = self.hurt_flash_timer > 0.0 or (self.lives == 1 and self.state == "playing")
+        if not needs_anim:
+            return
+        self._heart_pulse += dt * 7.0
+        hurt_ratio = (
+            max(0.0, min(1.0, self.hurt_flash_timer / PLAYER_HURT_FLASH_DURATION))
+            if self.hurt_flash_timer > 0.0
+            else 0.0
+        )
+        for i, heart in enumerate(self.heart_sprites):
+            tex = heart.texture
+            mult = 1.0
+            if hurt_ratio > 0.0 and i == self.lives:
+                # Brief shrink-pop on the heart that was just lost
+                mult = 1.0 + 0.35 * hurt_ratio
+            elif self.lives == 1 and i == 0 and self.state == "playing":
+                # Subtle heartbeat pulse when on the last life
+                mult = 1.0 + 0.12 * abs(math.sin(self._heart_pulse))
+            heart.scale = ((HEART_SIZE / tex.width) * mult, (HEART_SIZE / tex.height) * mult)
+
     def _update_hud(self):
         if settings.dev_mode:
-            prefix = "[DEV | UNDEFEATABLE] " if settings.dev_undefeatable else "[DEV] "
+            self.dev_text.text = (
+                "[DEV | UNDEFEATABLE]" if settings.dev_undefeatable else "[DEV]"
+            )
         else:
-            prefix = ""
-        self.hud_text.text = (
-            f"{prefix}Level {self.level_number} / {self.total_levels}"
-            f"   |   Petiscos: {self.score} / {self.total_treats}"
-        )
+            self.dev_text.text = ""
+        self._sync_hearts()
 
-    def setup(self, level_number: int = 1):
+    def setup(self, level_number: int = 1, reset_lives: bool = False):
         clear_texture_cache()
+        if reset_lives:
+            self.lives = PLAYER_MAX_LIVES
+        self._treat_bar_fill = 0.0
+        self._treat_pop_timer = 0.0
+        self._build_heart_bar()
+        self._build_treat_bar_icon()
+        self._build_powerup_bar_icon()
         available_levels = get_available_levels()
         self.total_levels = len(available_levels) or 1
         self.level_number = level_number
         self.state = "playing"
+        self._transition_phase = ""
+        self._transition_timer = 0.0
 
         self.aura_sprites = arcade.SpriteList()
         self.glow_sprites = arcade.SpriteList()
+        self.furniture_shadows = arcade.SpriteList()
         self.entity_shadows = arcade.SpriteList()
         self.player_list = arcade.SpriteList()
         self.walls = arcade.SpriteList(use_spatial_hash=True)
+        self.furniture = arcade.SpriteList(use_spatial_hash=True)
         self.treats = arcade.SpriteList(use_spatial_hash=True)
         self.cockroaches = arcade.SpriteList()
         self.dogs = arcade.SpriteList()
@@ -206,9 +364,17 @@ class GameView(arcade.View):
         self.jump_z = 0.0
         self.jump_vz = 0.0
         self.jump_cooldown = 0.0
+        self.on_furniture = False
+        self._furniture_elev = 0.0
         self.powerup_timer = 0.0
         self._powerup_pulse = 0.0
-        self._powerup_last_label = ""
+        self.invincible_timer = 0.0
+        self.hurt_flash_timer = 0.0
+        self._heart_pulse = 0.0
+        self.heart_sprites = arcade.SpriteList()
+        self._heart_full_tex: arcade.Texture | None = None
+        self._heart_empty_tex: arcade.Texture | None = None
+        self._build_heart_bar()
 
         difficulty_tier = max(0, level_number - 2)
         dog_speed_mult = 1.0 + difficulty_tier * DOG_SPEED_STEP_PER_LEVEL
@@ -234,6 +400,52 @@ class GameView(arcade.View):
         ring_tex = get_ring_texture()
         glow_tex = get_glow_texture()
         r_a, g_a, b_a = PLASTIC_AURA_COLOR
+        treat_pool = [p for p in TREAT_SPRITES if p.is_file()] or [TREAT_SPRITE]
+
+        def _cell_at(r: int, c: int) -> str:
+            if 0 <= r < rows and 0 <= c < len(level_map[r]):
+                return level_map[r][c]
+            return ""
+
+        furniture_spec = {
+            "D": (BED_SPRITE, BED_COLOR),
+            "T": (TABLE_SPRITE, TABLE_COLOR),
+            "K": (CHAIR_SPRITE, CHAIR_COLOR),
+            "F": (SOFA_SPRITE, SOFA_COLOR),
+            "X": (BOX_SPRITE, BOX_COLOR),
+            "O": (OVEN_SPRITE, OVEN_COLOR),
+            "M": (COUNTER_SPRITE, COUNTER_COLOR),
+        }
+
+        _, furniture_blocks = find_decor_blocks(level_map)
+        for ch, r, c, wt, ht in furniture_blocks:
+            f_path, f_color = furniture_spec[ch]
+            cx = (c + wt / 2.0) * TILE_SIZE
+            cy = (rows - r - ht / 2.0) * TILE_SIZE
+
+            if ch == "D" and (wt, ht) == (2, 1):
+                # Horizontal bed: rotate portrait 1x2 bed sprite cleanly
+                furniture = create_sprite(f_path, TILE_SIZE, TILE_SIZE * 2, cx, cy, f_color)
+                furniture.angle = -90.0
+            elif ch in ("T", "F") and (wt, ht) == (1, 2):
+                # Vertical table/sofa: rotate landscape 2x1 sprite cleanly
+                furniture = create_sprite(f_path, TILE_SIZE * 2, TILE_SIZE, cx, cy, f_color)
+                furniture.angle = 90.0
+            else:
+                furniture = create_sprite(f_path, wt * TILE_SIZE, ht * TILE_SIZE, cx, cy, f_color)
+
+            if ch == "K":
+                # Auto-face an adjacent table if one is next to this chair
+                if _cell_at(r + 1, c) == "T":
+                    furniture.angle = 0.0
+                elif _cell_at(r - 1, c) == "T":
+                    furniture.angle = 180.0
+                elif _cell_at(r, c + 1) == "T":
+                    furniture.angle = -90.0
+                elif _cell_at(r, c - 1) == "T":
+                    furniture.angle = 90.0
+            self.furniture.append(furniture)
+            self.furniture_shadows.append(create_entity_shadow(furniture))
 
         for row_idx, row in enumerate(level_map):
             # Flip Y so row 0 of the level file is at the top of the map
@@ -279,7 +491,7 @@ class GameView(arcade.View):
                     self.entity_shadows.append(self.player_shadow)
                 elif cell == "G":
                     treat = create_sprite(
-                        TREAT_SPRITE,
+                        random.choice(treat_pool),
                         TREAT_SIZE,
                         TREAT_SIZE,
                         x,
@@ -288,7 +500,7 @@ class GameView(arcade.View):
                         fallback_angle=45,
                     )
                     self.treats.append(treat)
-                    treat_shadow = create_entity_shadow(treat)
+                    treat_shadow = create_entity_shadow(treat, offset_x=2, offset_y=-2)
                     self.entity_shadows.append(treat_shadow)
                     self.treat_shadows[treat] = treat_shadow
                 elif cell == "C":
@@ -340,7 +552,11 @@ class GameView(arcade.View):
         self.total_treats = len(self.treats)
         self._update_hud()
 
-        self.physics_engine = arcade.PhysicsEngineSimple(
+        self.ground_physics = arcade.PhysicsEngineSimple(
+            self.player,
+            walls=[self.walls, self.furniture],
+        )
+        self.air_physics = arcade.PhysicsEngineSimple(
             self.player,
             walls=self.walls,
         )
@@ -402,8 +618,8 @@ class GameView(arcade.View):
                 self.vel_x *= scale
                 self.vel_y *= scale
 
-        # Apply pull forces from stationary plastics (ignored while invincible)
-        if self.powerup_timer <= 0.0:
+        # Apply pull forces from stationary plastics (ignored while invincible or on furniture)
+        if self.powerup_timer <= 0.0 and self.invincible_timer <= 0.0 and not self.on_furniture:
             pull_scale = PLASTIC_AIR_FACTOR if self.jump_z >= PLAYER_JUMP_CLEAR_HEIGHT else 1.0
             for hazard in self.dogs:
                 ax, ay = hazard.get_pull_force(self.player)
@@ -462,8 +678,15 @@ class GameView(arcade.View):
         base_sx, base_sy = self.player.scale
         self.player_visual.scale = (base_sx * scale_mult, base_sy * scale_mult)
         self.player_visual.center_x = self.player.center_x
-        self.player_visual.center_y = self.player.center_y + self.jump_z * 0.45
+        self.player_visual.center_y = (
+            self.player.center_y + (self.jump_peak * height_ratio) * 0.45
+        )
         self.player_visual.angle = self.player.angle
+        if self.invincible_timer > 0.0:
+            blink = int(self.invincible_timer * 12) % 2 == 0
+            self.player_visual.alpha = 90 if blink else 255
+        else:
+            self.player_visual.alpha = 255
 
     def _set_banner(self, title: str, subtitle: str, color=arcade.color.GOLD):
         self.banner_text.text = title
@@ -508,21 +731,34 @@ class GameView(arcade.View):
                 self._update_hud()
                 return
 
-        if self.state == "level_complete":
-            if key in (arcade.key.ENTER, arcade.key.RETURN, arcade.key.SPACE):
-                self.setup(self.level_number + 1)
-            elif key == arcade.key.R:
-                self.setup(self.level_number)
+        if self.state == "transition":
+            # Allow holding movement keys as the new level opens, ignore other gameplay actions
+            if key in (
+                arcade.key.LEFT,
+                arcade.key.RIGHT,
+                arcade.key.UP,
+                arcade.key.DOWN,
+                arcade.key.W,
+                arcade.key.A,
+                arcade.key.S,
+                arcade.key.D,
+            ):
+                self.held_keys.add(key)
             return
 
         if self.state == "victory":
             if key in (arcade.key.R, arcade.key.ENTER, arcade.key.RETURN, arcade.key.SPACE):
-                self.setup(1)
+                self.setup(1, reset_lives=True)
             return
 
         if self.state == "game_over":
             if key in (arcade.key.R, arcade.key.ENTER, arcade.key.RETURN, arcade.key.SPACE):
-                self.setup(self.level_number)
+                restart_level = (
+                    self.level_number
+                    if (self.return_to_editor is not None or settings.dev_mode)
+                    else 1
+                )
+                self.setup(restart_level, reset_lives=True)
             return
 
         if key == arcade.key.R:
@@ -554,36 +790,83 @@ class GameView(arcade.View):
                 self._fps_timer = 0.0
                 self._fps_frames = 0
 
+        if self.hurt_flash_timer > 0.0:
+            self.hurt_flash_timer = max(0.0, self.hurt_flash_timer - delta_time)
+            if self.hurt_flash_timer == 0.0:
+                self._sync_hearts()
+        self._update_heart_animation(delta_time)
+
+        # Smoothly fill the treat bar and animate icon pop even on level completion
+        target_fill = (self.score / self.total_treats) if self.total_treats > 0 else 0.0
+        if abs(self._treat_bar_fill - target_fill) > 0.001:
+            self._treat_bar_fill += (target_fill - self._treat_bar_fill) * min(1.0, delta_time * 14.0)
+        else:
+            self._treat_bar_fill = target_fill
+
+        if self._treat_pop_timer > 0.0:
+            self._treat_pop_timer = max(0.0, self._treat_pop_timer - delta_time)
+            if self.treat_bar_icon is not None:
+                pop = 1.0 + 0.30 * (self._treat_pop_timer / 0.18)
+                bx, by = self._treat_icon_base_scale
+                self.treat_bar_icon.scale = (bx * pop, by * pop)
+
+        if self.state == "transition":
+            self._update_level_transition(min(delta_time, MAX_DELTA_TIME))
+            return
+
         if self.state != "playing":
             return
 
         dt = min(delta_time, MAX_DELTA_TIME)
+        if self.invincible_timer > 0.0:
+            self.invincible_timer = max(0.0, self.invincible_timer - dt)
+
+        height_ratio = self._update_jump(dt)
         prev_x, prev_y = self.player.center_x, self.player.center_y
         step_x, step_y = self._update_player_velocity(dt)
-        hit_walls = self.physics_engine.update()
 
-        # Cancel velocity along any axis blocked by a wall
+        # Only jumping (or already being perched on furniture) lets the player move over furniture
+        can_pass_furniture = self.jump_z > 0.0 or self.on_furniture
+        active_physics = self.air_physics if can_pass_furniture else self.ground_physics
+        hit_walls = active_physics.update()
+
+        # Cancel velocity along any axis blocked by a wall/furniture
         if hit_walls:
             if step_x != 0 and abs(self.player.center_x - prev_x) < abs(step_x) * 0.5:
                 self.vel_x = 0.0
             if step_y != 0 and abs(self.player.center_y - prev_y) < abs(step_y) * 0.5:
                 self.vel_y = 0.0
 
+        # Track perched state strictly from airborne entry; walking on the floor can never climb up
+        if can_pass_furniture:
+            self.on_furniture = bool(
+                arcade.check_for_collision_with_list(self.player, self.furniture)
+            )
+        else:
+            self.on_furniture = False
+
+        # Smoothly elevate/scale the player while perched on top of furniture
+        target_elev = FURNITURE_ELEVATION_RATIO if self.on_furniture else 0.0
+        if abs(self._furniture_elev - target_elev) > 0.002:
+            self._furniture_elev += (target_elev - self._furniture_elev) * min(1.0, dt * 16.0)
+        else:
+            self._furniture_elev = target_elev
+        effective_height = max(height_ratio, self._furniture_elev)
+
         if self.powerup_timer > 0.0:
             self.powerup_timer = max(0.0, self.powerup_timer - dt)
             pulse_speed = 10.0 if self.powerup_timer <= 2.0 else 5.0
             self._powerup_pulse += dt * pulse_speed
-            label = f"BARATA POWER  {self.powerup_timer:.1f}s"
-            if label != self._powerup_last_label:
-                self.powerup_text.text = label
-                self._powerup_last_label = label
+            if self.powerup_bar_icon is not None:
+                pulse = 1.0 + 0.12 * (0.5 + 0.5 * math.sin(self._powerup_pulse))
+                bx, by = self._powerup_icon_base_scale
+                self.powerup_bar_icon.scale = (bx * pulse, by * pulse)
 
-        height_ratio = self._update_jump(dt)
-        self._sync_player_visual(height_ratio)
+        self._sync_player_visual(effective_height)
 
         # Update player, dog/plastic/lemon, and cockroach shadows
         if self.player_shadow is not None:
-            sync_entity_shadow(self.player_shadow, self.player, height_ratio=height_ratio)
+            sync_entity_shadow(self.player_shadow, self.player, height_ratio=effective_height)
 
         remaining_dogs = []
         for dog, dog_shadow in self.dog_shadow_pairs:
@@ -610,7 +893,6 @@ class GameView(arcade.View):
                 cockroach_shadow.remove_from_sprite_lists()
                 self.powerup_timer = COCKROACH_DURATION
                 self._powerup_pulse = 0.0
-                self._powerup_last_label = ""
                 gamepad.rumble_weak(0.6, 0.15)
             else:
                 remaining_cockroaches.append((cockroach, cockroach_shadow))
@@ -618,18 +900,28 @@ class GameView(arcade.View):
 
         if (
             self.powerup_timer <= 0.0
+            and self.invincible_timer <= 0.0
             and not self.is_undefeatable
+            and not self.on_furniture
             and self.jump_z < PLAYER_JUMP_CLEAR_HEIGHT
             and arcade.check_for_collision_with_list(self.player, self.dogs)
         ):
-            self.state = "game_over"
-            gamepad.rumble_strong(0.8, 0.25)
-            self._set_banner(
-                "Caught!",
-                f"Press R / Enter / A to retry Level {self.level_number}  |  Esc / B for menu",
-                color=arcade.color.SALMON,
-            )
-            return
+            self.lives -= 1
+            self._update_hud()
+            self.hurt_flash_timer = PLAYER_HURT_FLASH_DURATION
+
+            if self.lives <= 0:
+                self.state = "game_over"
+                gamepad.rumble_strong(0.9, 0.35)
+                self._set_banner(
+                    "Game Over!",
+                    "Out of lives! Press R / Enter / A to play again  |  Esc / B for menu",
+                    color=arcade.color.SALMON,
+                )
+                return
+
+            self.invincible_timer = PLAYER_HURT_INVINCIBLE_DURATION
+            gamepad.rumble_strong(0.7, 0.18)
 
         # Collect treats
         hit_treats = arcade.check_for_collision_with_list(self.player, self.treats)
@@ -639,22 +931,20 @@ class GameView(arcade.View):
             if treat_shadow is not None:
                 treat_shadow.remove_from_sprite_lists()
             self.score += 1
+            self._treat_pop_timer = 0.18
             self._update_hud()
             gamepad.rumble_weak(0.35, 0.08)
 
         if self.score == self.total_treats:
             next_level_file = LEVELS_DIR / f"{self.level_number + 1}.txt"
             if next_level_file.is_file():
-                self.state = "level_complete"
-                self._set_banner(
-                    f"Level {self.level_number} Complete!",
-                    f"Press Enter / Space / A for Level {self.level_number + 1}",
-                    color=arcade.color.GOLD,
-                )
+                self._center_camera_on_player()
+                self._start_level_transition(self.level_number + 1)
+                return
             else:
                 self.state = "victory"
                 self._set_banner(
-                    "O Rei do Petisquinho!",
+                    "O  Rei  do  Petisquinho!",
                     "You cleared all levels! Press R / A to play again  |  Esc / B for menu",
                     color=arcade.color.GOLD,
                 )
@@ -702,25 +992,30 @@ class GameView(arcade.View):
             else:
                 self.player_glow.visible = False
 
-    def _draw_powerup_bar(self):
-        if self.powerup_timer <= 0.0:
-            return
-        ratio = max(0.0, min(1.0, self.powerup_timer / COCKROACH_DURATION))
-        bar_w = 360
-        bar_h = 24
-        left = (VIRTUAL_WIDTH - bar_w) / 2
-        bottom = VIRTUAL_HEIGHT - 82
+    def _draw_treat_bar(self):
+        ratio = max(0.0, min(1.0, self._treat_bar_fill))
+        bar_w = TREAT_BAR_WIDTH
+        bar_h = TREAT_BAR_HEIGHT
+        left = VIRTUAL_WIDTH - 30 - bar_w
+        bottom = (VIRTUAL_HEIGHT - 44) - bar_h / 2
 
-        # Dark background + yellow/orange fill + crisp border
+        # Dark background + golden fill with subtle top sheen + crisp border
         arcade.draw_lbwh_rectangle_filled(left, bottom, bar_w, bar_h, (20, 20, 24, 210))
-        if ratio > 0.0:
-            fill_color = (255, 120, 40) if self.powerup_timer <= 2.0 else POWERUP_GLOW_COLOR
+        fill_w = max(0.0, (bar_w - 6) * ratio)
+        if fill_w > 0.0:
             arcade.draw_lbwh_rectangle_filled(
                 left + 3,
                 bottom + 3,
-                max(0.0, (bar_w - 6) * ratio),
+                fill_w,
                 bar_h - 6,
-                fill_color,
+                TREAT_COLOR,
+            )
+            arcade.draw_lbwh_rectangle_filled(
+                left + 3,
+                bottom + bar_h - 9,
+                fill_w,
+                6,
+                (255, 245, 160, 170),
             )
         arcade.draw_lbwh_rectangle_outline(
             left, bottom, bar_w, bar_h, arcade.color.BLACK, border_width=4
@@ -728,7 +1023,154 @@ class GameView(arcade.View):
         arcade.draw_lbwh_rectangle_outline(
             left + 2, bottom + 2, bar_w - 4, bar_h - 4, arcade.color.GOLD, border_width=2
         )
-        self.powerup_text.draw()
+        self.treat_icon_sprites.draw(pixelated=PIXELATED_SPRITES)
+
+    def _draw_powerup_bar(self):
+        if self.powerup_timer <= 0.0:
+            return
+        ratio = max(0.0, min(1.0, self.powerup_timer / COCKROACH_DURATION))
+        icon_h = 40
+        icon_w = max(16, round(icon_h * (COCKROACH_WIDTH / max(1, COCKROACH_HEIGHT))))
+        bar_w = 360
+        bar_h = 26
+        gap = 12
+        total_w = icon_w + gap + bar_w
+        left = (VIRTUAL_WIDTH - total_w) / 2 + icon_w + gap
+        bottom = (VIRTUAL_HEIGHT - 44) - bar_h / 2
+
+        # Dark background + yellow/orange fill with subtle sheen + crisp border
+        arcade.draw_lbwh_rectangle_filled(left, bottom, bar_w, bar_h, (20, 20, 24, 210))
+        fill_w = max(0.0, (bar_w - 6) * ratio)
+        if fill_w > 0.0:
+            fill_color = (255, 120, 40) if self.powerup_timer <= 2.0 else POWERUP_GLOW_COLOR
+            arcade.draw_lbwh_rectangle_filled(
+                left + 3,
+                bottom + 3,
+                fill_w,
+                bar_h - 6,
+                fill_color,
+            )
+            arcade.draw_lbwh_rectangle_filled(
+                left + 3,
+                bottom + bar_h - 9,
+                fill_w,
+                6,
+                (255, 250, 190, 170),
+            )
+        arcade.draw_lbwh_rectangle_outline(
+            left, bottom, bar_w, bar_h, arcade.color.BLACK, border_width=4
+        )
+        arcade.draw_lbwh_rectangle_outline(
+            left + 2, bottom + 2, bar_w - 4, bar_h - 4, arcade.color.GOLD, border_width=2
+        )
+        self.powerup_icon_sprites.draw(pixelated=PIXELATED_SPRITES)
+
+    def _player_screen_pos(self) -> tuple[float, float]:
+        if self.player is None:
+            return VIRTUAL_WIDTH / 2, VIRTUAL_HEIGHT / 2
+        cam_x, cam_y = self.camera.position
+        sx = VIRTUAL_WIDTH / 2 + (self.player.center_x - cam_x) * self.camera.zoom
+        sy = VIRTUAL_HEIGHT / 2 + (self.player.center_y - cam_y) * self.camera.zoom
+        return (
+            max(0.0, min(float(VIRTUAL_WIDTH), sx)),
+            max(0.0, min(float(VIRTUAL_HEIGHT), sy)),
+        )
+
+    def _start_level_transition(self, next_level: int):
+        self.state = "transition"
+        self._transition_phase = "closing"
+        self._transition_timer = 0.0
+        self._transition_next_level = next_level
+        self._transition_center = self._player_screen_pos()
+        gamepad.rumble_weak(0.45, 0.14)
+
+    def _update_level_transition(self, dt: float):
+        self._transition_timer += dt
+        if self._transition_phase == "closing":
+            if self._transition_timer >= LEVEL_TRANSITION_CLOSE_DURATION:
+                next_level = self._transition_next_level
+                self.setup(next_level, reset_lives=False)
+                self.state = "transition"
+                self._transition_phase = "hold"
+                self._transition_timer = 0.0
+                self._transition_center = self._player_screen_pos()
+        elif self._transition_phase == "hold":
+            if self._transition_timer >= LEVEL_TRANSITION_HOLD_DURATION:
+                self._transition_phase = "opening"
+                self._transition_timer = 0.0
+        elif self._transition_phase == "opening":
+            if self._transition_timer >= LEVEL_TRANSITION_OPEN_DURATION:
+                self.state = "playing"
+                self._transition_phase = ""
+                self._transition_timer = 0.0
+
+    def _draw_level_transition(self):
+        cx, cy = self._transition_center
+        max_r = (
+            max(
+                math.hypot(cx, cy),
+                math.hypot(VIRTUAL_WIDTH - cx, cy),
+                math.hypot(cx, VIRTUAL_HEIGHT - cy),
+                math.hypot(VIRTUAL_WIDTH - cx, VIRTUAL_HEIGHT - cy),
+            )
+            + 16.0
+        )
+
+        if self._transition_phase == "closing":
+            t = min(1.0, self._transition_timer / max(1e-3, LEVEL_TRANSITION_CLOSE_DURATION))
+            open_frac = (1.0 - t) ** 2
+        elif self._transition_phase == "opening":
+            t = min(1.0, self._transition_timer / max(1e-3, LEVEL_TRANSITION_OPEN_DURATION))
+            open_frac = t ** 2
+        else:
+            open_frac = 0.0
+
+        radius = max_r * open_frac
+        mask_color = (12, 12, 16, 255)
+
+        if radius <= 2.0:
+            arcade.draw_lbwh_rectangle_filled(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, mask_color)
+            return
+
+        sprite_size = radius / self._iris_hole_ratio
+        half = sprite_size / 2.0
+        inset = min(2.0, (half - radius) * 0.5)
+
+        l = max(0.0, min(float(VIRTUAL_WIDTH), cx - half + inset))
+        r = max(0.0, min(float(VIRTUAL_WIDTH), cx + half - inset))
+        b = max(0.0, min(float(VIRTUAL_HEIGHT), cy - half + inset))
+        t = max(0.0, min(float(VIRTUAL_HEIGHT), cy + half - inset))
+
+        if l > 0.0:
+            arcade.draw_lbwh_rectangle_filled(0, 0, l, VIRTUAL_HEIGHT, mask_color)
+        if r < VIRTUAL_WIDTH:
+            arcade.draw_lbwh_rectangle_filled(r, 0, VIRTUAL_WIDTH - r, VIRTUAL_HEIGHT, mask_color)
+        if b > 0.0 and r > l:
+            arcade.draw_lbwh_rectangle_filled(l, 0, r - l, b, mask_color)
+        if t < VIRTUAL_HEIGHT and r > l:
+            arcade.draw_lbwh_rectangle_filled(l, t, r - l, VIRTUAL_HEIGHT - t, mask_color)
+
+        self._iris_sprite.position = (cx, cy)
+        scale = sprite_size / self._iris_sprite.texture.width
+        self._iris_sprite.scale = (scale, scale)
+        self._iris_sprites.draw()
+
+    def _draw_hurt_effect(self):
+        if self.hurt_flash_timer <= 0.0:
+            return
+        ratio = max(0.0, min(1.0, self.hurt_flash_timer / PLAYER_HURT_FLASH_DURATION))
+        # Translucent red wash + bold crimson vignette frame fading smoothly
+        arcade.draw_lbwh_rectangle_filled(
+            0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, (220, 20, 20, int(110 * ratio))
+        )
+        arcade.draw_lbwh_rectangle_outline(
+            12,
+            12,
+            VIRTUAL_WIDTH - 24,
+            VIRTUAL_HEIGHT - 24,
+            (255, 30, 30, int(210 * ratio)),
+            border_width=24,
+        )
 
     def on_draw(self):
         t_drw0 = time.perf_counter()
@@ -750,8 +1192,12 @@ class GameView(arcade.View):
                 )
             if self.aura_sprites:
                 self.aura_sprites.draw()
-            self.entity_shadows.draw(pixelated=PIXELATED_SPRITES)
+            if self.furniture_shadows:
+                self.furniture_shadows.draw(pixelated=PIXELATED_SPRITES)
             self.walls.draw(pixelated=PIXELATED_SPRITES)
+            if self.furniture:
+                self.furniture.draw(pixelated=PIXELATED_SPRITES)
+            self.entity_shadows.draw(pixelated=PIXELATED_SPRITES)
             self.treats.draw(pixelated=PIXELATED_SPRITES)
             self.cockroaches.draw(pixelated=PIXELATED_SPRITES)
             self.dogs.draw(pixelated=PIXELATED_SPRITES)
@@ -761,11 +1207,17 @@ class GameView(arcade.View):
 
         # Draw fixed HUD
         with self.gui_camera.activate():
-            self.hud_text.draw()
+            self._draw_hurt_effect()
+            self.heart_sprites.draw(pixelated=PIXELATED_SPRITES)
+            self._draw_treat_bar()
+            if settings.dev_mode and self.dev_text.text:
+                self.dev_text.draw()
             self._draw_powerup_bar()
             if settings.show_fps:
                 self.fps_text.draw()
-            if self.state != "playing":
+            if self.state in ("victory", "game_over"):
                 self.banner_text.draw()
                 self.sub_banner_text.draw()
+            if self.state == "transition":
+                self._draw_level_transition()
         self._perf_drw_ms = (time.perf_counter() - t_drw0) * 1000.0

@@ -6,6 +6,7 @@ from config import (
     MENU_BG_DIM_ALPHA,
     MENU_BG_IMAGE,
     PIXELATED_SPRITES,
+    TITLE_FONT_NAME,
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
 )
@@ -41,7 +42,8 @@ class MenuView(arcade.View):
             VIRTUAL_WIDTH / 2,
             VIRTUAL_HEIGHT * 0.68,
             arcade.color.WHITE,
-            font_size=64,
+            font_size=56,
+            font_name=TITLE_FONT_NAME,
             anchor_x="center",
         )
         self.option_texts = [

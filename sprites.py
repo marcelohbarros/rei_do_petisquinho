@@ -27,6 +27,10 @@ from config import (
     ENTITY_SHADOW_OFFSET_Y,
     FLOOR_SPRITE,
     GAME_BG_COLOR,
+    HEART_EMPTY_SPRITE,
+    HEART_FULL_SPRITE,
+    KITCHEN_FLOOR_COLOR,
+    KITCHEN_FLOOR_SPRITE,
     LEMON_COLOR,
     LEMON_SIZE,
     LEMON_SPRITE,
@@ -41,6 +45,8 @@ from config import (
     PLAYER_SPRITE,
     PLAYER_SPRITE_BASE_ANGLE,
     PLAYER_TURN_SPEED,
+    RUG_COLOR,
+    RUG_SPRITE,
     SHADOW_COLOR,
     TILE_SIZE,
     WALL_SHADOW_SIZE,
@@ -48,6 +54,84 @@ from config import (
 
 _TEXTURE_CACHE: dict[Path, arcade.Texture | None] = {}
 _EFFECT_TEXTURE_CACHE: dict[str, arcade.Texture] = {}
+_HEART_TEXTURES_CACHE: tuple[arcade.Texture, arcade.Texture] | None = None
+
+_HEART_PIXELS = (
+    "................",
+    "..####....####..",
+    ".#HHHH#..#RRRR#.",
+    "#HWWWRR##RRRRRD#",
+    "#HWRRRRRRRRRRRD#",
+    "#HRRRRRRRRRRRRD#",
+    "#RRRRRRRRRRRRRD#",
+    ".#RRRRRRRRRRRD#.",
+    "..#RRRRRRRRRD#..",
+    "...#RRRRRRRD#...",
+    "....#RRRRRD#....",
+    ".....#RRRD#.....",
+    "......#RD#......",
+    ".......##.......",
+    "................",
+    "................",
+)
+
+
+def _render_pixel_heart(palette: dict[str, tuple[int, int, int, int]]) -> arcade.Texture:
+    h = len(_HEART_PIXELS)
+    w = len(_HEART_PIXELS[0])
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = img.load()
+    for y, row in enumerate(_HEART_PIXELS):
+        for x, ch in enumerate(row):
+            color = palette.get(ch)
+            if color is not None:
+                px[x, y] = color
+    return arcade.Texture(img)
+
+
+def get_heart_textures() -> tuple[arcade.Texture, arcade.Texture]:
+    """Return cached (full_heart, empty_heart) textures, using custom PNGs if present."""
+    global _HEART_TEXTURES_CACHE
+    if _HEART_TEXTURES_CACHE is not None:
+        return _HEART_TEXTURES_CACHE
+
+    full_tex = load_custom_texture(HEART_FULL_SPRITE)
+    empty_tex = load_custom_texture(HEART_EMPTY_SPRITE)
+
+    if full_tex is not None and empty_tex is None:
+        # Derive a darkened, desaturated empty heart from the custom heart.png
+        with Image.open(HEART_FULL_SPRITE) as raw:
+            rgba = raw.convert("RGBA")
+            r, g, b, a = rgba.split()
+            gray = rgba.convert("L").point(lambda v: int(v * 0.28))
+            dim_a = a.point(lambda v: int(v * 0.72))
+            empty_img = Image.merge("RGBA", (gray, gray, gray, dim_a))
+        empty_tex = arcade.Texture(empty_img)
+
+    if full_tex is None:
+        full_tex = _render_pixel_heart(
+            {
+                "#": (20, 12, 18, 255),
+                "W": (255, 235, 240, 255),
+                "H": (255, 95, 115, 255),
+                "R": (230, 35, 55, 255),
+                "D": (165, 18, 38, 255),
+            }
+        )
+
+    if empty_tex is None:
+        empty_tex = _render_pixel_heart(
+            {
+                "#": (20, 12, 18, 220),
+                "W": (62, 54, 66, 175),
+                "H": (58, 50, 62, 175),
+                "R": (52, 45, 56, 175),
+                "D": (36, 31, 40, 185),
+            }
+        )
+
+    _HEART_TEXTURES_CACHE = (full_tex, empty_tex)
+    return _HEART_TEXTURES_CACHE
 
 
 def get_ring_texture(size: int = 128, thickness: int = 4) -> arcade.Texture:
@@ -77,8 +161,103 @@ def get_glow_texture(size: int = 128) -> arcade.Texture:
     return _EFFECT_TEXTURE_CACHE[key]
 
 
+def get_iris_mask_texture(size: int = 512) -> tuple[arcade.Texture, float]:
+    """Return a cached (texture, hole_radius_ratio) dark mask with a transparent circular center."""
+    key = f"iris_mask_{size}"
+    hole_radius = size * 0.47
+    if key not in _EFFECT_TEXTURE_CACHE:
+        img = Image.new("RGBA", (size, size), (12, 12, 16, 255))
+        hi = size * 2
+        alpha = Image.new("L", (hi, hi), 255)
+        draw = ImageDraw.Draw(alpha)
+        pad = int(hi / 2 - hole_radius * 2)
+        draw.ellipse((pad, pad, hi - pad, hi - pad), fill=0)
+        alpha = alpha.resize((size, size), Image.Resampling.BILINEAR)
+        img.putalpha(alpha)
+        _EFFECT_TEXTURE_CACHE[key] = arcade.Texture(img)
+    return _EFFECT_TEXTURE_CACHE[key], hole_radius / size
+
+
+def find_decor_blocks(
+    level_map,
+) -> tuple[list[tuple[int, int, int, int]], list[tuple[str, int, int, int, int]]]:
+    """Group contiguous decor tiles into multi-tile footprints.
+
+    Returns:
+        rug_blocks: list of (row, col, w_tiles, h_tiles) for walkable 'U' rugs (prefers 2x2)
+        furniture_blocks: list of (char, row, col, w_tiles, h_tiles) for 'D' (1x2/2x1),
+                          'T' (2x1/1x2), and 'K' (1x1)
+    """
+    rows = len(level_map)
+
+    def cell(r: int, c: int) -> str:
+        if 0 <= r < rows and 0 <= c < len(level_map[r]):
+            return level_map[r][c]
+        return ""
+
+    used: set[tuple[int, int]] = set()
+    rug_blocks: list[tuple[int, int, int, int]] = []
+    furniture_blocks: list[tuple[str, int, int, int, int]] = []
+
+    def all_free(r: int, c: int, w: int, h: int, ch: str) -> bool:
+        for dr in range(h):
+            for dc in range(w):
+                if (r + dr, c + dc) in used or cell(r + dr, c + dc) != ch:
+                    return False
+        return True
+
+    def mark(r: int, c: int, w: int, h: int) -> None:
+        for dr in range(h):
+            for dc in range(w):
+                used.add((r + dr, c + dc))
+
+    for r in range(rows):
+        for c in range(len(level_map[r])):
+            if (r, c) in used:
+                continue
+            ch = level_map[r][c]
+            if ch == "U":
+                if all_free(r, c, 2, 2, "U"):
+                    mark(r, c, 2, 2)
+                    rug_blocks.append((r, c, 2, 2))
+                elif all_free(r, c, 2, 1, "U"):
+                    mark(r, c, 2, 1)
+                    rug_blocks.append((r, c, 2, 1))
+                elif all_free(r, c, 1, 2, "U"):
+                    mark(r, c, 1, 2)
+                    rug_blocks.append((r, c, 1, 2))
+                else:
+                    mark(r, c, 1, 1)
+                    rug_blocks.append((r, c, 1, 1))
+            elif ch == "D":
+                if all_free(r, c, 1, 2, "D"):
+                    mark(r, c, 1, 2)
+                    furniture_blocks.append(("D", r, c, 1, 2))
+                elif all_free(r, c, 2, 1, "D"):
+                    mark(r, c, 2, 1)
+                    furniture_blocks.append(("D", r, c, 2, 1))
+                else:
+                    mark(r, c, 1, 1)
+                    furniture_blocks.append(("D", r, c, 1, 1))
+            elif ch in ("T", "F"):
+                if all_free(r, c, 2, 1, ch):
+                    mark(r, c, 2, 1)
+                    furniture_blocks.append((ch, r, c, 2, 1))
+                elif all_free(r, c, 1, 2, ch):
+                    mark(r, c, 1, 2)
+                    furniture_blocks.append((ch, r, c, 1, 2))
+                else:
+                    mark(r, c, 1, 1)
+                    furniture_blocks.append((ch, r, c, 1, 1))
+            elif ch in ("K", "X", "O", "M"):
+                mark(r, c, 1, 1)
+                furniture_blocks.append((ch, r, c, 1, 1))
+
+    return rug_blocks, furniture_blocks
+
+
 def build_baked_floor_texture(level_map: list[str]) -> arcade.Texture:
-    """Pre-bake all static floor tiles + non-overlapping wall drop shadows into 1 opaque texture."""
+    """Pre-bake static floor tiles + multi-tile rugs + non-overlapping wall shadows into 1 texture."""
     rows = len(level_map)
     cols = max((len(row) for row in level_map), default=0)
     ts = TILE_SIZE
@@ -88,48 +267,88 @@ def build_baked_floor_texture(level_map: list[str]) -> arcade.Texture:
 
     if FLOOR_SPRITE.is_file():
         with Image.open(FLOOR_SPRITE) as raw:
-            base_tile = raw.convert("RGB").resize((ts, ts), Image.Resampling.NEAREST)
+            base_tile = raw.convert("RGBA").resize((ts, ts), Image.Resampling.NEAREST)
     else:
-        base_tile = Image.new("RGB", (ts, ts), GAME_BG_COLOR[:3])
+        base_tile = Image.new("RGBA", (ts, ts), (*GAME_BG_COLOR[:3], 255))
 
-    alpha = SHADOW_COLOR[3] / 255.0
-    dark_tile = Image.blend(base_tile, Image.new("RGB", (ts, ts), SHADOW_COLOR[:3]), alpha)
+    if KITCHEN_FLOOR_SPRITE.is_file():
+        with Image.open(KITCHEN_FLOOR_SPRITE) as raw_k:
+            kitchen_tile = raw_k.convert("RGBA").resize((ts, ts), Image.Resampling.NEAREST)
+    else:
+        kitchen_tile = Image.new("RGBA", (ts, ts), (*KITCHEN_FLOOR_COLOR[:3], 255))
 
-    top_strip = dark_tile.crop((0, 0, ts, s)) if s > 0 else None
-    left_strip = dark_tile.crop((0, 0, s, ts)) if s > 0 else None
-    left_trim = dark_tile.crop((0, s, s, ts)) if 0 < s < ts else None
-    corner_cap = dark_tile.crop((0, 0, s, s)) if s > 0 else None
+    if RUG_SPRITE.is_file():
+        with Image.open(RUG_SPRITE) as raw_rug:
+            rug_src = raw_rug.convert("RGBA")
+    else:
+        rug_src = Image.new("RGBA", (ts * 2, ts * 2), (*RUG_COLOR[:3], 255))
 
-    bg_img = Image.new("RGB", (w, h), GAME_BG_COLOR[:3])
+    bg_img = Image.new("RGBA", (w, h), (*GAME_BG_COLOR[:3], 255))
 
-    def is_wall(r: int, c: int) -> bool:
-        return 0 <= r < rows and 0 <= c < len(level_map[r]) and level_map[r][c] == "#"
+    def _is_kitchen_tile(r: int, c: int, ch: str) -> bool:
+        if ch in ("L", "O", "M"):
+            return True
+        if ch in ("#", ".", "U"):
+            return False
+        adj_k = sum(
+            1
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            if 0 <= r + dr < rows
+            and 0 <= c + dc < len(level_map[r + dr])
+            and level_map[r + dr][c + dc] in ("L", "O", "M")
+        )
+        return adj_k >= 2
 
     for row_idx, row in enumerate(level_map):
         py = row_idx * ts
         for col_idx, cell in enumerate(row):
             if cell == "#":
                 continue
-            px = col_idx * ts
-            bg_img.paste(base_tile, (px, py))
-            if s <= 0:
-                continue
+            tile_img = kitchen_tile if _is_kitchen_tile(row_idx, col_idx, cell) else base_tile
+            bg_img.paste(tile_img, (col_idx * ts, py))
 
-            wa = is_wall(row_idx - 1, col_idx)
-            wl = is_wall(row_idx, col_idx - 1)
-            wtl = is_wall(row_idx - 1, col_idx - 1)
+    # Composite multi-tile rugs (2x2 native, or scaled cleanly to fit any rug patch)
+    rug_blocks, _ = find_decor_blocks(level_map)
+    rug_resized_cache: dict[tuple[int, int], Image.Image] = {}
+    for r, c, wt, ht in rug_blocks:
+        size_px = (wt * ts, ht * ts)
+        if size_px not in rug_resized_cache:
+            if rug_src.size == size_px:
+                rug_resized_cache[size_px] = rug_src
+            else:
+                rug_resized_cache[size_px] = rug_src.resize(size_px, Image.Resampling.NEAREST)
+        bg_img.alpha_composite(rug_resized_cache[size_px], dest=(c * ts, r * ts))
 
-            if wa and top_strip is not None:
-                bg_img.paste(top_strip, (px, py))
-            if wl:
-                if wa and left_trim is not None:
-                    bg_img.paste(left_trim, (px, py + s))
-                elif not wa and left_strip is not None:
-                    bg_img.paste(left_strip, (px, py))
-            if wtl and not wa and not wl and corner_cap is not None:
-                bg_img.paste(corner_cap, (px, py))
+    if s > 0:
+        top_sh = Image.new("RGBA", (ts, s), SHADOW_COLOR)
+        left_sh = Image.new("RGBA", (s, ts), SHADOW_COLOR)
+        left_trim_sh = Image.new("RGBA", (s, ts - s), SHADOW_COLOR) if s < ts else None
+        corner_sh = Image.new("RGBA", (s, s), SHADOW_COLOR)
 
-    return arcade.Texture(bg_img.convert("RGBA"))
+        def is_wall(r: int, c: int) -> bool:
+            return 0 <= r < rows and 0 <= c < len(level_map[r]) and level_map[r][c] == "#"
+
+        for row_idx, row in enumerate(level_map):
+            py = row_idx * ts
+            for col_idx, cell in enumerate(row):
+                if cell == "#":
+                    continue
+                px = col_idx * ts
+                wa = is_wall(row_idx - 1, col_idx)
+                wl = is_wall(row_idx, col_idx - 1)
+                wtl = is_wall(row_idx - 1, col_idx - 1)
+
+                if wa:
+                    bg_img.alpha_composite(top_sh, dest=(px, py))
+                if wl:
+                    if wa and left_trim_sh is not None:
+                        bg_img.alpha_composite(left_trim_sh, dest=(px, py + s))
+                    elif not wa:
+                        bg_img.alpha_composite(left_sh, dest=(px, py))
+                if wtl and not wa and not wl:
+                    bg_img.alpha_composite(corner_sh, dest=(px, py))
+
+    return arcade.Texture(bg_img)
 
 
 def load_custom_texture(path: Path | None) -> arcade.Texture | None:
@@ -149,7 +368,9 @@ def load_custom_texture(path: Path | None) -> arcade.Texture | None:
 
 def clear_texture_cache() -> None:
     """Clear cached textures so edited or newly added sprite files reload on reset."""
+    global _HEART_TEXTURES_CACHE
     _TEXTURE_CACHE.clear()
+    _HEART_TEXTURES_CACHE = None
 
 
 def create_sprite(
@@ -444,30 +665,61 @@ class DogSprite(arcade.Sprite):
                 return
         self.dir_x, self.dir_y = -self.dir_x, -self.dir_y
 
-    def _update_random_dog(self, dt: float, walls) -> None:
+    def update_ai(
+        self,
+        dt: float,
+        walls,
+        player: arcade.Sprite | None = None,
+    ) -> None:
+        if self.behavior == "lemon":
+            return
+
+        if self.behavior == "plastic":
+            self._pulse_phase = (self._pulse_phase + dt * 1.1) % 1.0
+            if player is not None:
+                dx = player.center_x - self.center_x
+                dy = player.center_y - self.center_y
+                dist = math.hypot(dx, dy)
+                if 0 < dist <= self.pull_radius:
+                    target_angle = math.degrees(math.atan2(dx, dy)) + DOG_SPRITE_BASE_ANGLE
+                    angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+                    max_turn = PLAYER_TURN_SPEED * 0.5 * dt
+                    if abs(angle_diff) <= max_turn:
+                        self.angle = target_angle
+                    else:
+                        self.angle += math.copysign(max_turn, angle_diff)
+                    return
+            self.angle = (self.angle + 45.0 * dt) % 360.0
+            return
+
+        # All moving dogs (H, V, E, R) periodically stop for ~1s, spin ~360 deg, then resume
         if self._rand_state == "turning":
             self._turn_elapsed += dt
             progress = min(1.0, self._turn_elapsed / max(1e-3, DOG_RANDOM_PAUSE))
             self.angle = self._turn_start_angle + self._turn_delta * progress
 
             if self._turn_elapsed >= DOG_RANDOM_PAUSE:
-                heading = self._turn_start_angle + self._turn_delta - DOG_SPRITE_BASE_ANGLE
-                rad = math.radians(heading)
-                self.dir_x, self.dir_y = math.sin(rad), math.cos(rad)
-                if not self._can_move(self.dir_x, self.dir_y, max(self.speed * dt, 8.0), walls):
-                    self._pick_random_open_direction(walls, max(self.speed * dt, 8.0))
+                self.angle = (self._turn_start_angle + self._turn_delta) % 360.0
+                if self.behavior == "random":
+                    heading = self.angle - DOG_SPRITE_BASE_ANGLE
+                    rad = math.radians(heading)
+                    self.dir_x, self.dir_y = math.sin(rad), math.cos(rad)
+                    if not self._can_move(self.dir_x, self.dir_y, max(self.speed * dt, 8.0), walls):
+                        self._pick_random_open_direction(walls, max(self.speed * dt, 8.0))
                 self._rand_state = "running"
                 self._rand_timer = random.uniform(DOG_RANDOM_RUN_MIN, DOG_RANDOM_RUN_MAX)
             return
 
-        # Running phase
         step = self.speed * dt
         old_x, old_y = self.center_x, self.center_y
         new_x = old_x + self.dir_x * step
         new_y = old_y + self.dir_y * step
 
         if self._hits_wall(new_x, new_y, walls):
-            self._pick_random_open_direction(walls, max(step, 8.0))
+            if self.behavior == "random":
+                self._pick_random_open_direction(walls, max(step, 8.0))
+            else:
+                self._choose_next_direction(walls, player, max(step, 8.0))
             new_x = old_x + self.dir_x * step
             new_y = old_y + self.dir_y * step
             if not self._hits_wall(new_x, new_y, walls):
@@ -489,63 +741,13 @@ class DogSprite(arcade.Sprite):
             self._rand_state = "turning"
             self._turn_elapsed = 0.0
             self._turn_start_angle = self.angle
-            self._turn_delta = random.choice((-1.0, 1.0)) * random.uniform(
-                DOG_RANDOM_TURN_MIN, DOG_RANDOM_TURN_MAX
-            )
-
-    def update_ai(
-        self,
-        dt: float,
-        walls,
-        player: arcade.Sprite | None = None,
-    ) -> None:
-        if self.behavior == "lemon":
-            return
-
-        if self.behavior == "random":
-            self._update_random_dog(dt, walls)
-            return
-
-        if self.behavior == "plastic":
-            self._pulse_phase = (self._pulse_phase + dt * 1.1) % 1.0
-            if player is not None:
-                dx = player.center_x - self.center_x
-                dy = player.center_y - self.center_y
-                dist = math.hypot(dx, dy)
-                if 0 < dist <= self.pull_radius:
-                    target_angle = math.degrees(math.atan2(dx, dy)) + DOG_SPRITE_BASE_ANGLE
-                    angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
-                    max_turn = PLAYER_TURN_SPEED * 0.5 * dt
-                    if abs(angle_diff) <= max_turn:
-                        self.angle = target_angle
-                    else:
-                        self.angle += math.copysign(max_turn, angle_diff)
-                    return
-            self.angle = (self.angle + 45.0 * dt) % 360.0
-            return
-
-        step = self.speed * dt
-        old_x, old_y = self.center_x, self.center_y
-        new_x = old_x + self.dir_x * step
-        new_y = old_y + self.dir_y * step
-
-        if self._hits_wall(new_x, new_y, walls):
-            self._choose_next_direction(walls, player, max(step, 8.0))
-            new_x = old_x + self.dir_x * step
-            new_y = old_y + self.dir_y * step
-            if not self._hits_wall(new_x, new_y, walls):
-                self.position = (new_x, new_y)
-        else:
-            self.position = (new_x, new_y)
-
-        target_angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + DOG_SPRITE_BASE_ANGLE
-        angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
-        if abs(angle_diff) > 0.1:
-            max_turn = PLAYER_TURN_SPEED * dt
-            if abs(angle_diff) <= max_turn:
-                self.angle = target_angle
+            spin_dir = random.choice((-1.0, 1.0))
+            if self.behavior == "random":
+                self._turn_delta = spin_dir * random.uniform(
+                    DOG_RANDOM_TURN_MIN, DOG_RANDOM_TURN_MAX
+                )
             else:
-                self.angle += math.copysign(max_turn, angle_diff)
+                self._turn_delta = spin_dir * 360.0
 
 
 def create_cockroach_sprite(center_x: float, center_y: float) -> "CockroachSprite":
@@ -670,8 +872,11 @@ class CockroachSprite(arcade.Sprite):
                 self.angle += math.copysign(max_turn, angle_diff)
 
 
+SOLID_TILES = frozenset({"#", "D", "T", "K", "F", "X", "O", "M"})
+
+
 class WallGrid:
-    """Fast O(1) tile-grid wall collision lookup for AI entities."""
+    """Fast O(1) tile-grid wall and solid-furniture collision lookup for AI entities."""
 
     def __init__(self, level_map: list[str], tile_size: int = TILE_SIZE):
         self.rows = len(level_map)
@@ -681,7 +886,7 @@ class WallGrid:
             (row_idx, col_idx)
             for row_idx, row in enumerate(level_map)
             for col_idx, ch in enumerate(row)
-            if ch == "#"
+            if ch in SOLID_TILES
         }
 
     def collides_circle(self, cx: float, cy: float, radius: float) -> bool:
@@ -715,13 +920,17 @@ class WallGrid:
         return False
 
 
-def create_entity_shadow(entity: arcade.Sprite) -> arcade.Sprite:
+def create_entity_shadow(
+    entity: arcade.Sprite,
+    offset_x: float = ENTITY_SHADOW_OFFSET_X,
+    offset_y: float = ENTITY_SHADOW_OFFSET_Y,
+) -> arcade.Sprite:
     """Create a silhouette drop-shadow sprite matching an entity's texture, scale, and angle."""
     shadow = arcade.Sprite(
         entity.texture,
         scale=entity.scale,
-        center_x=entity.center_x + ENTITY_SHADOW_OFFSET_X,
-        center_y=entity.center_y + ENTITY_SHADOW_OFFSET_Y,
+        center_x=entity.center_x + offset_x,
+        center_y=entity.center_y + offset_y,
         angle=entity.angle,
     )
     shadow.color = SHADOW_COLOR
