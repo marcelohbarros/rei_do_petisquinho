@@ -55,6 +55,8 @@ from config import (
 _TEXTURE_CACHE: dict[Path, arcade.Texture | None] = {}
 _EFFECT_TEXTURE_CACHE: dict[str, arcade.Texture] = {}
 _HEART_TEXTURES_CACHE: tuple[arcade.Texture, arcade.Texture] | None = None
+_PLAYER_ANIM_CACHE: dict[Path, tuple[list[arcade.Texture], list[arcade.Texture]]] = {}
+_DOG_ANIM_CACHE: dict[Path, list[arcade.Texture]] = {}
 
 _HEART_PIXELS = (
     "................",
@@ -370,7 +372,228 @@ def clear_texture_cache() -> None:
     """Clear cached textures so edited or newly added sprite files reload on reset."""
     global _HEART_TEXTURES_CACHE
     _TEXTURE_CACHE.clear()
+    _PLAYER_ANIM_CACHE.clear()
+    _DOG_ANIM_CACHE.clear()
     _HEART_TEXTURES_CACHE = None
+
+
+def _find_cat_tail_start(im: Image.Image) -> tuple[int, float, float] | None:
+    """Locate (tail_y, tail_center_x, curl_sign) where the cat's tail meets the body."""
+    w, h = im.size
+    px = im.load()
+    widest = 0
+    tail_y: int | None = None
+    tail_cx = w / 2.0
+    for y in range(h // 3, h):
+        xs = [x for x in range(w) if px[x, y][3] > 20]
+        if not xs:
+            continue
+        row_w = max(xs) - min(xs) + 1
+        if row_w > widest:
+            widest = row_w
+        if widest >= 12 and row_w <= 8 and y >= h * 0.68:
+            tail_y = y
+            tail_cx = (min(xs) + max(xs)) / 2.0
+            break
+    if tail_y is None:
+        return None
+    tip_xs = [
+        x
+        for y in range(tail_y + 2, h)
+        for x in range(w)
+        if px[x, y][3] > 20
+    ]
+    tip_mean = (sum(tip_xs) / len(tip_xs)) if tip_xs else tail_cx
+    curl_sign = 1.0 if tip_mean >= tail_cx else -1.0
+    return tail_y, tail_cx, curl_sign
+
+
+def _build_cat_frame(
+    im: Image.Image,
+    stride_side: int,
+    tail_mirror: bool,
+    tail_shift: float,
+    tail_info: tuple[int, float, float] | None,
+    waist_half: float,
+) -> Image.Image:
+    """Generate a crisp pixel-art cat frame with inverse-mapped paw stride & clean tail wag."""
+    w, h = im.size
+    src = im.load()
+    tail_y = tail_info[0] if tail_info is not None else h
+    tail_cx = tail_info[1] if tail_info is not None else w / 2.0
+    cx = w / 2.0
+
+    if stride_side == 0:
+        out = im.copy()
+        dst = out.load()
+        if tail_info is not None:
+            for y in range(tail_y, h):
+                for x in range(w):
+                    dst[x, y] = (0, 0, 0, 0)
+    else:
+        out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        dst = out.load()
+        for x in range(w):
+            dist = abs(x - cx)
+            outer = max(0.0, min(1.0, (dist - waist_half * 0.55) / max(4.0, waist_half * 0.45)))
+            is_left = x < cx
+            dir_sign = stride_side if is_left else -stride_side
+            for y in range(tail_y):
+                if y <= 11:
+                    vy = 0.0
+                elif y < 34:
+                    vy = min(1.0, (y - 11) / 5.0) * min(1.0, (34 - y) / 9.0)
+                else:
+                    vy = -min(1.0, (y - 34) / 8.0)
+                dy = dir_sign * vy * outer * 2.5
+                sy = int(round(y - dy))
+                if 0 <= sy < tail_y:
+                    dst[x, y] = src[x, sy]
+
+    if tail_info is not None:
+        tail_end = tail_y
+        for y in range(tail_y, h):
+            if any(src[x, y][3] > 20 for x in range(w)):
+                tail_end = y
+        tail_h = max(1, tail_end - tail_y)
+        for y in range(tail_y, h):
+            frac = (y - tail_y) / tail_h
+            row_dx = int(round(tail_shift * (frac ** 1.25)))
+            for x in range(w):
+                c = src[x, y]
+                if c[3] <= 20:
+                    continue
+                bx = int(round(2 * tail_cx - x)) if tail_mirror else x
+                nx = bx + row_dx
+                if 0 <= nx < w:
+                    dst[nx, y] = c
+
+    return out
+
+
+def _load_numbered_frames(base_path: Path, suffix: str) -> list[arcade.Texture]:
+    """Load optional custom animation frames like player_walk_1.png, player_walk_2.png..."""
+    frames: list[arcade.Texture] = []
+    for idx in range(1, 17):
+        for pattern in (f"{base_path.stem}_{suffix}_{idx}", f"{base_path.stem}_{suffix}{idx}"):
+            candidate = base_path.with_name(pattern + base_path.suffix)
+            tex = load_custom_texture(candidate)
+            if tex is not None:
+                frames.append(tex)
+                break
+        else:
+            if frames:
+                break
+    return frames
+
+
+def get_player_animation_textures(
+    sprite_path: Path | None,
+) -> tuple[list[arcade.Texture], list[arcade.Texture]]:
+    """Return cached (idle_frames, walk_frames) for a player sprite."""
+    if sprite_path is None or not sprite_path.is_file():
+        return [], []
+    if sprite_path in _PLAYER_ANIM_CACHE:
+        return _PLAYER_ANIM_CACHE[sprite_path]
+
+    custom_idle = _load_numbered_frames(sprite_path, "idle")
+    custom_walk = _load_numbered_frames(sprite_path, "walk")
+
+    with Image.open(sprite_path) as raw:
+        im = raw.convert("RGBA")
+
+    w, h = im.size
+    src = im.load()
+    tail_info = _find_cat_tail_start(im)
+    curl_sign = tail_info[2] if tail_info is not None else 1.0
+
+    widths = []
+    for y in range(int(h * 0.44), int(h * 0.62)):
+        xs = [x for x in range(w) if src[x, y][3] > 20]
+        if xs:
+            widths.append((max(xs) - min(xs)) / 2.0)
+    waist_half = min(widths) if widths else w * 0.16
+
+    if custom_idle:
+        idle_frames = custom_idle
+    else:
+        t0 = arcade.Texture(_build_cat_frame(im, 0, False, 0.0, tail_info, waist_half))
+        t1 = arcade.Texture(_build_cat_frame(im, 0, False, -curl_sign * 3.0, tail_info, waist_half))
+        t2 = arcade.Texture(_build_cat_frame(im, 0, True, curl_sign * 3.0, tail_info, waist_half))
+        t3 = arcade.Texture(_build_cat_frame(im, 0, True, 0.0, tail_info, waist_half))
+        # Smooth 6-step ping-pong tail wag while standing
+        idle_frames = [t0, t1, t2, t3, t2, t1]
+
+    if custom_walk:
+        walk_frames = custom_walk
+    else:
+        w0 = arcade.Texture(_build_cat_frame(im, +1, False, 0.0, tail_info, waist_half))
+        w1 = arcade.Texture(_build_cat_frame(im, 0, False, -curl_sign * 2.5, tail_info, waist_half))
+        w2 = arcade.Texture(_build_cat_frame(im, -1, True, 0.0, tail_info, waist_half))
+        w3 = arcade.Texture(_build_cat_frame(im, 0, True, curl_sign * 2.5, tail_info, waist_half))
+        walk_frames = [w0, w1, w2, w3]
+
+    _PLAYER_ANIM_CACHE[sprite_path] = (idle_frames, walk_frames)
+    return idle_frames, walk_frames
+
+
+def _build_dog_frame(im: Image.Image, stride_side: int, tail_dx: float) -> Image.Image:
+    """Generate a crisp pixel-art dog trot frame with inverse-mapped paw stride & tail wag."""
+    w, h = im.size
+    src = im.load()
+    cx = (w - 1) / 2.0
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dst = out.load()
+
+    for y in range(h):
+        if y <= 11 or y >= 55:
+            vy = 0.0
+        elif y < 33:
+            vy = min(1.0, (y - 11) / 4.0) * min(1.0, (33 - y) / 9.0)
+        else:
+            vy = -min(1.0, (y - 33) / 7.0) * min(1.0, (55 - y) / 7.0)
+
+        for x in range(w):
+            dist = abs(x - cx)
+            outer = max(0.0, min(1.0, (dist - 14.0) / 5.5))
+            is_left = x < cx
+            dir_sign = stride_side if is_left else -stride_side
+            dy = dir_sign * vy * outer * 3.0
+
+            dx = 0.0
+            if tail_dx != 0.0 and y >= 43:
+                ty = min(1.0, (y - 43) / 8.0)
+                tx = max(0.0, 1.0 - abs(x - cx) / 13.0)
+                dx = tail_dx * ty * tx
+
+            sx = int(round(x - dx))
+            sy = int(round(y - dy))
+            if 0 <= sx < w and 0 <= sy < h:
+                dst[x, y] = src[sx, sy]
+    return out
+
+
+def get_dog_animation_textures(sprite_path: Path | None = DOG_SPRITE) -> list[arcade.Texture]:
+    """Return cached 4-frame trot animation for the dog sprite (or custom dog_walk_*.png)."""
+    if sprite_path is None or not sprite_path.is_file():
+        return []
+    if sprite_path in _DOG_ANIM_CACHE:
+        return _DOG_ANIM_CACHE[sprite_path]
+
+    custom_walk = _load_numbered_frames(sprite_path, "walk")
+    if custom_walk:
+        _DOG_ANIM_CACHE[sprite_path] = custom_walk
+        return custom_walk
+
+    with Image.open(sprite_path) as raw:
+        im = raw.convert("RGBA")
+
+    f0 = arcade.Texture(_build_dog_frame(im, +1, -1.8))
+    f1 = arcade.Texture(im.copy())
+    f2 = arcade.Texture(_build_dog_frame(im, -1, 1.8))
+    frames = [f0, f1, f2, f1]
+    _DOG_ANIM_CACHE[sprite_path] = frames
+    return frames
 
 
 def create_sprite(
@@ -579,6 +802,14 @@ class DogSprite(arcade.Sprite):
             )
             self.color = fallback_color
 
+        self._base_scale = self.scale
+        self._anim_phase = random.uniform(0.0, 4.0)
+        self._walk_frames = (
+            get_dog_animation_textures(sprite_path)
+            if behavior not in ("plastic", "lemon")
+            else []
+        )
+
         # Slightly inset circular hitbox so dogs glide cleanly through corridors
         self.collision_radius = min(width, height) * 0.42
         self.hit_box = arcade.hitbox.RotatableHitBox(
@@ -697,6 +928,15 @@ class DogSprite(arcade.Sprite):
             self._turn_elapsed += dt
             progress = min(1.0, self._turn_elapsed / max(1e-3, DOG_RANDOM_PAUSE))
             self.angle = self._turn_start_angle + self._turn_delta * progress
+            # Playful rapid paw-patter & tail wag while spinning
+            if self._walk_frames:
+                self._anim_phase += dt * 12.0
+                tex = self._walk_frames[int(self._anim_phase) % len(self._walk_frames)]
+                if self.texture is not tex:
+                    self.texture = tex
+                bx, by = self._base_scale
+                pulse = 1.0 + 0.04 * math.sin(self._anim_phase * math.pi)
+                self.scale = (bx * pulse, by / pulse)
 
             if self._turn_elapsed >= DOG_RANDOM_PAUSE:
                 self.angle = (self._turn_start_angle + self._turn_delta) % 360.0
@@ -709,6 +949,17 @@ class DogSprite(arcade.Sprite):
                 self._rand_state = "running"
                 self._rand_timer = random.uniform(DOG_RANDOM_RUN_MIN, DOG_RANDOM_RUN_MAX)
             return
+
+        # Lively running trot animation (paws, fluffy tail wag, subtle squash/stretch)
+        if self._walk_frames:
+            speed_ratio = max(0.6, self.speed / max(1.0, DOG_SPEED))
+            self._anim_phase += dt * 9.0 * speed_ratio
+            tex = self._walk_frames[int(self._anim_phase) % len(self._walk_frames)]
+            if self.texture is not tex:
+                self.texture = tex
+            bx, by = self._base_scale
+            stretch = math.sin(self._anim_phase * math.pi) * 0.035
+            self.scale = (bx * (1.0 - stretch), by * (1.0 + stretch))
 
         step = self.speed * dt
         old_x, old_y = self.center_x, self.center_y
@@ -949,6 +1200,8 @@ def sync_entity_shadow(
         shadow.position = (new_x, new_y)
     if shadow.angle != entity.angle:
         shadow.angle = entity.angle
+    if isinstance(entity, DogSprite) and shadow.texture is not entity.texture:
+        shadow.texture = entity.texture
 
     if height_ratio > 0.0:
         shrink = max(0.65, 1.0 - 0.25 * height_ratio)

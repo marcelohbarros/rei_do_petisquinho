@@ -84,6 +84,7 @@ from sprites import (
     get_glow_texture,
     get_heart_textures,
     get_iris_mask_texture,
+    get_player_animation_textures,
     get_ring_texture,
     sync_entity_shadow,
 )
@@ -168,6 +169,14 @@ class GameView(arcade.View):
         self.jump_peak = (PLAYER_JUMP_SPEED ** 2) / (2.0 * PLAYER_JUMP_GRAVITY)
         self.on_furniture = False
         self._furniture_elev = 0.0
+        self._player_idle_frames: list[arcade.Texture] = []
+        self._player_walk_frames: list[arcade.Texture] = []
+        self._anim_phase = 0.0
+        self._idle_phase = 0.0
+        self._anim_waddle_deg = 0.0
+        self._anim_squash_x = 1.0
+        self._anim_squash_y = 1.0
+        self._anim_bob_y = 0.0
         self.powerup_timer = 0.0
         self._powerup_pulse = 0.0
         self.invincible_timer = 0.0
@@ -366,6 +375,12 @@ class GameView(arcade.View):
         self.jump_cooldown = 0.0
         self.on_furniture = False
         self._furniture_elev = 0.0
+        self._anim_phase = 0.0
+        self._idle_phase = 0.0
+        self._anim_waddle_deg = 0.0
+        self._anim_squash_x = 1.0
+        self._anim_squash_y = 1.0
+        self._anim_bob_y = 0.0
         self.powerup_timer = 0.0
         self._powerup_pulse = 0.0
         self.invincible_timer = 0.0
@@ -469,6 +484,9 @@ class GameView(arcade.View):
                         center_y=y,
                         sprite_path=self.character["sprite"],
                         fallback_color=self.character["color"],
+                    )
+                    self._player_idle_frames, self._player_walk_frames = (
+                        get_player_animation_textures(self.character["sprite"])
                     )
                     self.player_visual = arcade.Sprite(
                         self.player.texture,
@@ -671,17 +689,79 @@ class GameView(arcade.View):
 
         return min(1.0, self.jump_z / self.jump_peak) if self.jump_peak > 0 else 0.0
 
+    def _update_player_animation(self, dt: float) -> None:
+        """Animate walking (paw stride, tail wag, subtle waddle/bob) and standing (tail wag & breathing)."""
+        if self.player_visual is None:
+            return
+
+        speed = math.hypot(self.vel_x, self.vel_y)
+        is_airborne = self.jump_z > 0.0
+        is_walking = (not is_airborne) and speed > 22.0
+
+        if is_airborne:
+            # Slight dynamic forward stretch while mid-jump
+            self._anim_waddle_deg = 0.0
+            self._anim_squash_x = 0.96
+            self._anim_squash_y = 1.05
+            self._anim_bob_y = 0.0
+            if self._player_walk_frames:
+                tex = self._player_walk_frames[0]
+                if self.player_visual.texture is not tex:
+                    self.player_visual.texture = tex
+                if self.player_shadow is not None and self.player_shadow.texture is not tex:
+                    self.player_shadow.texture = tex
+            return
+
+        if is_walking:
+            speed_ratio = max(0.35, min(1.8, speed / max(1.0, PLAYER_SPEED)))
+            self._anim_phase += dt * 10.0 * speed_ratio
+            if self._player_walk_frames:
+                idx = int(self._anim_phase) % len(self._player_walk_frames)
+                tex = self._player_walk_frames[idx]
+                if self.player_visual.texture is not tex:
+                    self.player_visual.texture = tex
+                if self.player_shadow is not None and self.player_shadow.texture is not tex:
+                    self.player_shadow.texture = tex
+
+            # Subtle rhythmic waddle, stride stretch, and tiny paw-step bob
+            stride_angle = self._anim_phase * (math.pi / 2.0)
+            amp = min(1.0, speed / max(1.0, PLAYER_SPEED * 0.7))
+            self._anim_waddle_deg = math.sin(stride_angle) * 4.5 * amp
+            stretch = math.sin(stride_angle * 2.0) * 0.035 * amp
+            self._anim_squash_x = 1.0 - stretch
+            self._anim_squash_y = 1.0 + stretch
+            self._anim_bob_y = abs(math.sin(stride_angle)) * 1.8 * amp
+        else:
+            # Standing idle: gentle tail wag + soft breathing squash/stretch
+            self._idle_phase += dt
+            if self._player_idle_frames:
+                idx = int(self._idle_phase * 4.0) % len(self._player_idle_frames)
+                tex = self._player_idle_frames[idx]
+                if self.player_visual.texture is not tex:
+                    self.player_visual.texture = tex
+                if self.player_shadow is not None and self.player_shadow.texture is not tex:
+                    self.player_shadow.texture = tex
+
+            breath = math.sin(self._idle_phase * 3.0)
+            self._anim_waddle_deg = math.sin(self._idle_phase * 1.8) * 1.2
+            self._anim_squash_x = 1.0 + breath * 0.025
+            self._anim_squash_y = 1.0 - breath * 0.020
+            self._anim_bob_y = 0.0
+
     def _sync_player_visual(self, height_ratio: float):
         if self.player_visual is None:
             return
         scale_mult = 1.0 + PLAYER_JUMP_SCALE_BOOST * height_ratio
         base_sx, base_sy = self.player.scale
-        self.player_visual.scale = (base_sx * scale_mult, base_sy * scale_mult)
+        self.player_visual.scale = (
+            base_sx * scale_mult * self._anim_squash_x,
+            base_sy * scale_mult * self._anim_squash_y,
+        )
         self.player_visual.center_x = self.player.center_x
         self.player_visual.center_y = (
-            self.player.center_y + (self.jump_peak * height_ratio) * 0.45
+            self.player.center_y + (self.jump_peak * height_ratio) * 0.45 + self._anim_bob_y
         )
-        self.player_visual.angle = self.player.angle
+        self.player_visual.angle = self.player.angle + self._anim_waddle_deg
         if self.invincible_timer > 0.0:
             blink = int(self.invincible_timer * 12) % 2 == 0
             self.player_visual.alpha = 90 if blink else 255
@@ -862,6 +942,7 @@ class GameView(arcade.View):
                 bx, by = self._powerup_icon_base_scale
                 self.powerup_bar_icon.scale = (bx * pulse, by * pulse)
 
+        self._update_player_animation(dt)
         self._sync_player_visual(effective_height)
 
         # Update player, dog/plastic/lemon, and cockroach shadows

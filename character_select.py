@@ -1,3 +1,4 @@
+import math
 import arcade
 from config import (
     CAMERA_ZOOM,
@@ -11,7 +12,7 @@ from config import (
 )
 from game import GameView, get_available_levels
 from settings import settings
-from sprites import clear_texture_cache, create_sprite
+from sprites import clear_texture_cache, create_sprite, get_player_animation_textures
 from ui import OutlinedText, create_virtual_camera, update_virtual_camera
 
 CARD_WIDTH = 280
@@ -35,6 +36,9 @@ class CharacterSelectView(arcade.View):
 
         clear_texture_cache()
         self.preview_sprites = arcade.SpriteList()
+        self.preview_base_scales: list[tuple[float, float]] = []
+        self.preview_idle_frames: list[list[arcade.Texture]] = []
+        self._anim_time = 0.0
         self.card_rects: list[tuple[float, float, float, float]] = []
         self.badge_texts: list[OutlinedText] = []
         self.name_texts: list[OutlinedText] = []
@@ -57,6 +61,9 @@ class CharacterSelectView(arcade.View):
                 fallback_color=char["color"],
             )
             self.preview_sprites.append(preview)
+            self.preview_base_scales.append(preview.scale)
+            idle_frames, _ = get_player_animation_textures(char["sprite"])
+            self.preview_idle_frames.append(idle_frames)
 
             self.badge_texts.append(
                 OutlinedText(
@@ -146,6 +153,27 @@ class CharacterSelectView(arcade.View):
 
     def on_resize(self, width: int, height: int):
         update_virtual_camera(self.gui_camera, self.window)
+
+    def on_update(self, delta_time):
+        self._anim_time += delta_time
+        for i, sprite in enumerate(self.preview_sprites):
+            frames = self.preview_idle_frames[i]
+            bx, by = self.preview_base_scales[i]
+            if i == self.selected_index:
+                if frames:
+                    tex = frames[int(self._anim_time * 4.5) % len(frames)]
+                    if sprite.texture is not tex:
+                        sprite.texture = tex
+                breath = math.sin(self._anim_time * 3.2)
+                sprite.scale = (bx * (1.0 + breath * 0.03), by * (1.0 - breath * 0.025))
+                sprite.angle = math.sin(self._anim_time * 2.0) * 2.5
+            else:
+                if frames and sprite.texture is not frames[0]:
+                    sprite.texture = frames[0]
+                if sprite.scale != (bx, by):
+                    sprite.scale = (bx, by)
+                if sprite.angle != 0.0:
+                    sprite.angle = 0.0
 
     def on_draw(self):
         self.clear(arcade.color.BLACK)
