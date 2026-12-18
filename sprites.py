@@ -4,6 +4,13 @@ import random
 from PIL import Image, ImageDraw
 import arcade
 from config import (
+    ASPHALT_COLOR,
+    ASPHALT_SPRITE,
+    CAR_COLOR,
+    CAR_HEIGHT,
+    CAR_SPEED,
+    CAR_SPRITES,
+    CAR_WIDTH,
     COCKROACH_COLOR,
     COCKROACH_FLEE_RANGE,
     COCKROACH_HEIGHT,
@@ -11,8 +18,10 @@ from config import (
     COCKROACH_SPRITE,
     COCKROACH_SPRITE_BASE_ANGLE,
     COCKROACH_WIDTH,
+    DOG_BROWN_SPRITE,
     DOG_CHASE_RANGE,
     DOG_COLOR,
+    DOG_DARK_SPRITE,
     DOG_HEIGHT,
     DOG_RANDOM_PAUSE,
     DOG_RANDOM_RUN_MAX,
@@ -26,6 +35,8 @@ from config import (
     ENTITY_SHADOW_OFFSET_X,
     ENTITY_SHADOW_OFFSET_Y,
     FLOOR_SPRITE,
+    FLOWER_PATCH_COLOR,
+    FLOWER_PATCH_SPRITE,
     GAME_BG_COLOR,
     HEART_EMPTY_SPRITE,
     HEART_FULL_SPRITE,
@@ -34,6 +45,12 @@ from config import (
     LEMON_COLOR,
     LEMON_SIZE,
     LEMON_SPRITE,
+    MOSS_PATCH_COLOR,
+    MOSS_PATCH_SPRITE,
+    NATURE_GRASS_COLOR,
+    NATURE_GRASS_SPRITE,
+    PARK_GRASS_COLOR,
+    PARK_GRASS_SPRITE,
     PLASTIC_COLOR,
     PLASTIC_RADIUS,
     PLASTIC_SIZE,
@@ -45,9 +62,22 @@ from config import (
     PLAYER_SPRITE,
     PLAYER_SPRITE_BASE_ANGLE,
     PLAYER_TURN_SPEED,
+    PUDDLE_COLOR,
+    PUDDLE_SIZE,
+    PUDDLE_SPRITE,
+    RIVER_WATER_COLOR,
+    RIVER_WATER_SPRITE,
     RUG_COLOR,
     RUG_SPRITE,
+    SEWER_CAT_FLEE_RANGE,
+    SEWER_CAT_SPEED,
+    SEWER_FLOOR_COLOR,
+    SEWER_FLOOR_SPRITE,
+    SEWER_WATER_COLOR,
+    SEWER_WATER_SPRITE,
     SHADOW_COLOR,
+    SIDEWALK_COLOR,
+    SIDEWALK_SPRITE,
     TILE_SIZE,
     WALL_SHADOW_SIZE,
 )
@@ -57,6 +87,7 @@ _EFFECT_TEXTURE_CACHE: dict[str, arcade.Texture] = {}
 _HEART_TEXTURES_CACHE: tuple[arcade.Texture, arcade.Texture] | None = None
 _PLAYER_ANIM_CACHE: dict[Path, tuple[list[arcade.Texture], list[arcade.Texture]]] = {}
 _DOG_ANIM_CACHE: dict[Path, list[arcade.Texture]] = {}
+_WATER_ANIM_CACHE: dict[str, list[arcade.Texture]] = {}
 
 _HEART_PIXELS = (
     "................",
@@ -241,7 +272,7 @@ def find_decor_blocks(
                 else:
                     mark(r, c, 1, 1)
                     furniture_blocks.append(("D", r, c, 1, 1))
-            elif ch in ("T", "F"):
+            elif ch in ("T", "F", "N"):
                 if all_free(r, c, 2, 1, ch):
                     mark(r, c, 2, 1)
                     furniture_blocks.append((ch, r, c, 2, 1))
@@ -251,63 +282,244 @@ def find_decor_blocks(
                 else:
                     mark(r, c, 1, 1)
                     furniture_blocks.append((ch, r, c, 1, 1))
-            elif ch in ("K", "X", "O", "M"):
+            elif ch in ("K", "X", "O", "M", "A", "Y", "Q"):
                 mark(r, c, 1, 1)
                 furniture_blocks.append((ch, r, c, 1, 1))
 
     return rug_blocks, furniture_blocks
 
 
-def build_baked_floor_texture(level_map: list[str]) -> arcade.Texture:
-    """Pre-bake static floor tiles + multi-tile rugs + non-overlapping wall shadows into 1 texture."""
+def get_water_cells(level_map: list[str], theme: str) -> set[tuple[int, int]]:
+    """Return every (row, col) cell that renders as animated water in Nature or Sewer levels."""
+    if theme == "nature":
+        anchors = ("L",)
+        excluded = ("#", ".", "U", "A", "Y")
+    elif theme == "sewer":
+        anchors = ("L", "Z", "W")
+        excluded = ("#", ".", "U", "N", "A", "Y", "Q")
+    else:
+        return set()
+
+    rows = len(level_map)
+    water_cells: set[tuple[int, int]] = set()
+    for r, row in enumerate(level_map):
+        for c, ch in enumerate(row):
+            if ch in anchors:
+                water_cells.add((r, c))
+            elif ch not in excluded:
+                adj = sum(
+                    1
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    if 0 <= r + dr < rows
+                    and 0 <= c + dc < len(level_map[r + dr])
+                    and level_map[r + dr][c + dc] in anchors
+                )
+                if adj >= 2:
+                    water_cells.add((r, c))
+    return water_cells
+
+
+def get_nature_water_cells(level_map: list[str]) -> set[tuple[int, int]]:
+    """Return every (row, col) cell that pulls the player upward in Nature levels."""
+    return get_water_cells(level_map, "nature")
+
+
+def get_water_animation_textures(theme: str, num_frames: int = 16) -> list[arcade.Texture]:
+    """Return cached seamless pixel-art water flow frames for Nature rivers or Sewer canals."""
+    if theme in _WATER_ANIM_CACHE:
+        return _WATER_ANIM_CACHE[theme]
+
+    ts = TILE_SIZE
+    if theme == "nature":
+        src_path, fallback = RIVER_WATER_SPRITE, RIVER_WATER_COLOR
+    elif theme == "sewer":
+        src_path, fallback = SEWER_WATER_SPRITE, SEWER_WATER_COLOR
+    else:
+        return []
+
+    if src_path.is_file():
+        with Image.open(src_path) as raw:
+            base = raw.convert("RGBA").resize((ts, ts), Image.Resampling.NEAREST)
+    else:
+        base = Image.new("RGBA", (ts, ts), (*fallback[:3], 255))
+
+    src_px = base.load()
+    frames: list[arcade.Texture] = []
+    step_px = max(2, ts // num_frames)
+
+    for i in range(num_frames):
+        frame = Image.new("RGBA", (ts, ts), (0, 0, 0, 255))
+        dst_px = frame.load()
+        shift = (i * step_px) % ts
+        phase = (i / num_frames) * 2.0 * math.pi
+
+        if theme == "nature":
+            # Scroll upward (y_src = (y + shift) % ts) so chevrons & ripples rush northward
+            for y in range(ts):
+                sy = (y + shift) % ts
+                # Gentle 2px pixel-snapped ripple wobble across columns
+                dx = int(round(math.sin(phase + (y / ts) * 2.0 * math.pi) * 1.0)) * 2
+                for x in range(ts):
+                    dst_px[x, y] = src_px[(x + dx) % ts, sy]
+            # Crisp sparkling water glints riding upward along the stream
+            draw = ImageDraw.Draw(frame)
+            glints = ((14, 18, 0.0), (48, 34, 2.1), (22, 52, 4.2))
+            for gx, gy, offset in glints:
+                bright = 0.5 + 0.5 * math.sin(phase + offset)
+                if bright > 0.55:
+                    gy_cur = (gy - shift) % ts
+                    col = (232, 252, 255, 255) if bright > 0.82 else (142, 224, 250, 255)
+                    draw.rectangle((gx, gy_cur, min(ts - 1, gx + 1), min(ts - 1, gy_cur + 1)), fill=col)
+        else:
+            # Sewer emerald canal: smooth downward drift + subtle wavy shimmer
+            for y in range(ts):
+                sy = (y - shift) % ts
+                dx = int(round(math.sin(phase + (y / ts) * 2.0 * math.pi) * 1.0)) * 2
+                for x in range(ts):
+                    dst_px[x, y] = src_px[(x + dx) % ts, sy]
+            draw = ImageDraw.Draw(frame)
+            sparks = ((18, 12, 0.0), (46, 28, 2.0), (28, 48, 4.1))
+            for gx, gy, offset in sparks:
+                bright = 0.5 + 0.5 * math.sin(phase + offset)
+                if bright > 0.58:
+                    gy_cur = (gy + shift) % ts
+                    col = (146, 248, 194, 255) if bright > 0.84 else (88, 206, 158, 255)
+                    draw.rectangle((gx, gy_cur, min(ts - 1, gx + 1), min(ts - 1, gy_cur + 1)), fill=col)
+
+        frames.append(arcade.Texture(frame))
+
+    _WATER_ANIM_CACHE[theme] = frames
+    return frames
+
+
+def build_baked_floor_texture(
+    level_map: list[str],
+    theme: str = "house",
+    transparent_water: bool = False,
+) -> arcade.Texture:
+    """Pre-bake static floor tiles + multi-tile rugs/grass + road/river edges + wall shadows."""
     rows = len(level_map)
     cols = max((len(row) for row in level_map), default=0)
     ts = TILE_SIZE
     s = WALL_SHADOW_SIZE
     w = cols * ts
     h = rows * ts
+    is_city = theme == "city"
+    is_sewer = theme == "sewer"
+    is_nature = theme == "nature"
 
-    if FLOOR_SPRITE.is_file():
-        with Image.open(FLOOR_SPRITE) as raw:
+    if is_city:
+        primary_path, primary_fallback = SIDEWALK_SPRITE, SIDEWALK_COLOR
+        secondary_path, secondary_fallback = ASPHALT_SPRITE, ASPHALT_COLOR
+        patch_path, patch_fallback = PARK_GRASS_SPRITE, PARK_GRASS_COLOR
+        secondary_anchors = ("L", "Z", "W")
+    elif is_sewer:
+        primary_path, primary_fallback = SEWER_FLOOR_SPRITE, SEWER_FLOOR_COLOR
+        secondary_path, secondary_fallback = SEWER_WATER_SPRITE, SEWER_WATER_COLOR
+        patch_path, patch_fallback = MOSS_PATCH_SPRITE, MOSS_PATCH_COLOR
+        secondary_anchors = ("L", "Z", "W")
+    elif is_nature:
+        primary_path, primary_fallback = NATURE_GRASS_SPRITE, NATURE_GRASS_COLOR
+        secondary_path, secondary_fallback = RIVER_WATER_SPRITE, RIVER_WATER_COLOR
+        patch_path, patch_fallback = FLOWER_PATCH_SPRITE, FLOWER_PATCH_COLOR
+        secondary_anchors = ("L",)
+    else:
+        primary_path, primary_fallback = FLOOR_SPRITE, GAME_BG_COLOR
+        secondary_path, secondary_fallback = KITCHEN_FLOOR_SPRITE, KITCHEN_FLOOR_COLOR
+        patch_path, patch_fallback = RUG_SPRITE, RUG_COLOR
+        secondary_anchors = ("L", "O", "M")
+
+    if primary_path.is_file():
+        with Image.open(primary_path) as raw:
             base_tile = raw.convert("RGBA").resize((ts, ts), Image.Resampling.NEAREST)
     else:
-        base_tile = Image.new("RGBA", (ts, ts), (*GAME_BG_COLOR[:3], 255))
+        base_tile = Image.new("RGBA", (ts, ts), (*primary_fallback[:3], 255))
 
-    if KITCHEN_FLOOR_SPRITE.is_file():
-        with Image.open(KITCHEN_FLOOR_SPRITE) as raw_k:
-            kitchen_tile = raw_k.convert("RGBA").resize((ts, ts), Image.Resampling.NEAREST)
+    if secondary_path.is_file():
+        with Image.open(secondary_path) as raw_k:
+            secondary_tile = raw_k.convert("RGBA").resize((ts, ts), Image.Resampling.NEAREST)
     else:
-        kitchen_tile = Image.new("RGBA", (ts, ts), (*KITCHEN_FLOOR_COLOR[:3], 255))
+        secondary_tile = Image.new("RGBA", (ts, ts), (*secondary_fallback[:3], 255))
 
-    if RUG_SPRITE.is_file():
-        with Image.open(RUG_SPRITE) as raw_rug:
+    if patch_path.is_file():
+        with Image.open(patch_path) as raw_rug:
             rug_src = raw_rug.convert("RGBA")
     else:
-        rug_src = Image.new("RGBA", (ts * 2, ts * 2), (*RUG_COLOR[:3], 255))
+        rug_src = Image.new("RGBA", (ts * 2, ts * 2), (*patch_fallback[:3], 255))
 
     bg_img = Image.new("RGBA", (w, h), (*GAME_BG_COLOR[:3], 255))
 
-    def _is_kitchen_tile(r: int, c: int, ch: str) -> bool:
-        if ch in ("L", "O", "M"):
+    def _is_secondary_tile(r: int, c: int, ch: str) -> bool:
+        if ch in secondary_anchors:
             return True
-        if ch in ("#", ".", "U"):
+        non_water_decor = ("#", ".", "U", "A", "Y") if is_nature else ("#", ".", "U", "N", "A", "Y", "Q")
+        if ch in non_water_decor:
             return False
-        adj_k = sum(
+        adj_s = sum(
             1
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
             if 0 <= r + dr < rows
             and 0 <= c + dc < len(level_map[r + dr])
-            and level_map[r + dr][c + dc] in ("L", "O", "M")
+            and level_map[r + dr][c + dc] in secondary_anchors
         )
-        return adj_k >= 2
+        return adj_s >= 2
 
+    transparent_tile = (
+        Image.new("RGBA", (ts, ts), (0, 0, 0, 0))
+        if (transparent_water and (is_sewer or is_nature))
+        else None
+    )
+    road_cells: set[tuple[int, int]] = set()
     for row_idx, row in enumerate(level_map):
         py = row_idx * ts
         for col_idx, cell in enumerate(row):
             if cell == "#":
                 continue
-            tile_img = kitchen_tile if _is_kitchen_tile(row_idx, col_idx, cell) else base_tile
-            bg_img.paste(tile_img, (col_idx * ts, py))
+            is_sec = _is_secondary_tile(row_idx, col_idx, cell)
+            if (is_city or is_sewer or is_nature) and is_sec:
+                road_cells.add((row_idx, col_idx))
+            if is_sec and transparent_tile is not None:
+                bg_img.paste(transparent_tile, (col_idx * ts, py))
+            else:
+                bg_img.paste(secondary_tile if is_sec else base_tile, (col_idx * ts, py))
+
+    # Add crisp curbs & lane markings (City), mossy stone rims (Sewer), or sandy riverbanks (Nature)
+    if (is_city or is_sewer or is_nature) and road_cells:
+        draw = ImageDraw.Draw(bg_img)
+        if is_sewer:
+            curb_c = (64, 78, 74, 255)
+            curb_line = (22, 46, 44, 255)
+        elif is_nature:
+            curb_c = (138, 114, 78, 255)
+            curb_line = (168, 224, 246, 255)
+        else:
+            curb_c = (158, 154, 146, 255)
+            curb_line = (42, 44, 50, 255)
+        dash_c = (232, 192, 62, 235)
+        for r, c in road_cells:
+            px, py = c * ts, r * ts
+            up = (r - 1, c) in road_cells
+            dn = (r + 1, c) in road_cells
+            lt = (r, c - 1) in road_cells
+            rt = (r, c + 1) in road_cells
+            if not up:
+                draw.rectangle((px, py, px + ts - 1, py + 3), fill=curb_c)
+                draw.line((px, py + 4, px + ts - 1, py + 4), fill=curb_line)
+            if not dn:
+                draw.rectangle((px, py + ts - 4, px + ts - 1, py + ts - 1), fill=curb_c)
+                draw.line((px, py + ts - 5, px + ts - 1, py + ts - 5), fill=curb_line)
+            if not lt:
+                draw.rectangle((px, py, px + 3, py + ts - 1), fill=curb_c)
+                draw.line((px + 4, py, px + 4, py + ts - 1), fill=curb_line)
+            if not rt:
+                draw.rectangle((px + ts - 4, py, px + ts - 1, py + ts - 1), fill=curb_c)
+                draw.line((px + ts - 5, py, px + ts - 5, py + ts - 1), fill=curb_line)
+            # Dashed yellow centerline on 2-lane horizontal or vertical city streets
+            if is_city:
+                if dn and not up and (r + 2, c) not in road_cells and (lt or rt):
+                    draw.rectangle((px + 12, py + ts - 3, px + ts - 13, py + ts + 2), fill=dash_c)
+                if rt and not lt and (r, c + 2) not in road_cells and (up or dn):
+                    draw.rectangle((px + ts - 3, py + 12, px + ts + 2, py + ts - 13), fill=dash_c)
 
     # Composite multi-tile rugs (2x2 native, or scaled cleanly to fit any rug patch)
     rug_blocks, _ = find_decor_blocks(level_map)
@@ -374,6 +586,7 @@ def clear_texture_cache() -> None:
     _TEXTURE_CACHE.clear()
     _PLAYER_ANIM_CACHE.clear()
     _DOG_ANIM_CACHE.clear()
+    _WATER_ANIM_CACHE.clear()
     _HEART_TEXTURES_CACHE = None
 
 
@@ -640,12 +853,16 @@ def create_player_sprite(
     center_y: float,
     sprite_path: Path | None = PLAYER_SPRITE,
     fallback_color: tuple[int, int, int] | arcade.types.Color = PLAYER_COLOR,
+    width: float = PLAYER_SIZE,
+    height: float = PLAYER_SIZE,
 ) -> "PlayerSprite":
     return PlayerSprite(
         center_x=center_x,
         center_y=center_y,
         sprite_path=sprite_path,
         fallback_color=fallback_color,
+        width=width,
+        height=height,
     )
 
 
@@ -658,20 +875,22 @@ class PlayerSprite(arcade.Sprite):
         center_y: float,
         sprite_path: Path | None = PLAYER_SPRITE,
         fallback_color: tuple[int, int, int] | arcade.types.Color = PLAYER_COLOR,
+        width: float = PLAYER_SIZE,
+        height: float = PLAYER_SIZE,
     ):
         texture = load_custom_texture(sprite_path)
 
         if texture is not None:
             super().__init__(
                 texture,
-                scale=(PLAYER_SIZE / texture.width, PLAYER_SIZE / texture.height),
+                scale=(width / texture.width, height / texture.height),
                 center_x=center_x,
                 center_y=center_y,
             )
         else:
             fallback = arcade.SpriteSolidColor(
-                PLAYER_SIZE,
-                PLAYER_SIZE,
+                int(width),
+                int(height),
                 center_x=center_x,
                 center_y=center_y,
                 color=fallback_color,
@@ -684,7 +903,7 @@ class PlayerSprite(arcade.Sprite):
             self.color = fallback_color
 
         # Use an inset circular hitbox so turning/rotating never snags corners on walls
-        radius = PLAYER_SIZE * (PLAYER_HITBOX_SCALE / 2.0)
+        radius = min(width, height) * (PLAYER_HITBOX_SCALE / 2.0)
         self.hit_box = arcade.hitbox.RotatableHitBox(
             _circle_hitbox_points(radius),
             position=self.position,
@@ -716,6 +935,7 @@ def create_dog_sprite(
     behavior: str = "roam",
     speed_multiplier: float = 1.0,
     chase_multiplier: float = 1.0,
+    sprite_path: Path | None = None,
 ) -> "DogSprite":
     return DogSprite(
         center_x=center_x,
@@ -723,11 +943,12 @@ def create_dog_sprite(
         behavior=behavior,
         speed_multiplier=speed_multiplier,
         chase_multiplier=chase_multiplier,
+        sprite_path=sprite_path,
     )
 
 
 class DogSprite(arcade.Sprite):
-    """Top-down hazard (patrolling/roaming dog, pulling plastic, or defeatable lemon)."""
+    """Top-down hazard (patrolling/roaming dog, pulling plastic, defeatable lemon, or puddle)."""
 
     def __init__(
         self,
@@ -736,6 +957,7 @@ class DogSprite(arcade.Sprite):
         behavior: str = "roam",
         speed_multiplier: float = 1.0,
         chase_multiplier: float = 1.0,
+        sprite_path: Path | None = None,
     ):
         self.behavior = behavior
         self.speed = DOG_SPEED * speed_multiplier
@@ -748,13 +970,13 @@ class DogSprite(arcade.Sprite):
         elif behavior == "random":
             rad = math.radians(random.uniform(0.0, 360.0))
             self.dir_x, self.dir_y = math.sin(rad), math.cos(rad)
-        elif behavior in ("plastic", "lemon"):
+        elif behavior in ("plastic", "lemon", "puddle"):
             self.dir_x, self.dir_y = 0.0, 1.0
             self.speed = 0.0
         else:
             self.dir_x, self.dir_y = 1.0, 0.0
 
-        # State for "random" dog: runs in a random direction, stops ~1s for a small turn, resumes
+        # State for moving dogs: runs, stops ~1s for a 360-deg spin, resumes
         self._rand_state = "running"
         self._rand_timer = random.uniform(DOG_RANDOM_RUN_MIN, DOG_RANDOM_RUN_MAX)
         self._turn_start_angle = 0.0
@@ -767,19 +989,30 @@ class DogSprite(arcade.Sprite):
         self._pulse_phase = 0.0
 
         if behavior == "plastic":
-            sprite_path = PLASTIC_SPRITE
+            resolved_path = sprite_path or PLASTIC_SPRITE
             width = height = PLASTIC_SIZE
             fallback_color = PLASTIC_COLOR
         elif behavior == "lemon":
-            sprite_path = LEMON_SPRITE
+            resolved_path = sprite_path or LEMON_SPRITE
             width = height = LEMON_SIZE
             fallback_color = LEMON_COLOR
+        elif behavior == "puddle":
+            resolved_path = sprite_path or PUDDLE_SPRITE
+            width = height = PUDDLE_SIZE
+            fallback_color = PUDDLE_COLOR
         else:
-            sprite_path = DOG_SPRITE
-            width, height = DOG_WIDTH, DOG_HEIGHT
+            resolved_path = sprite_path or DOG_SPRITE
+            if resolved_path in (DOG_SPRITE, DOG_BROWN_SPRITE, DOG_DARK_SPRITE):
+                width, height = DOG_WIDTH, DOG_HEIGHT
+            elif resolved_path is not None and resolved_path.stem in ("slime_monster", "sewer_wisp", "hornet"):
+                width, height = 56, 56
+            elif resolved_path is not None and resolved_path.stem == "snake":
+                width, height = 44, 64
+            else:
+                width, height = DOG_WIDTH, DOG_HEIGHT
             fallback_color = DOG_COLOR
 
-        texture = load_custom_texture(sprite_path)
+        texture = load_custom_texture(resolved_path)
         if texture is not None:
             super().__init__(
                 texture,
@@ -804,21 +1037,27 @@ class DogSprite(arcade.Sprite):
 
         self._base_scale = self.scale
         self._anim_phase = random.uniform(0.0, 4.0)
+        is_dog_breed = resolved_path in (DOG_SPRITE, DOG_BROWN_SPRITE, DOG_DARK_SPRITE)
         self._walk_frames = (
-            get_dog_animation_textures(sprite_path)
-            if behavior not in ("plastic", "lemon")
+            get_dog_animation_textures(resolved_path)
+            if behavior not in ("plastic", "lemon", "puddle") and is_dog_breed
             else []
+        )
+        self._is_monster_squish = (
+            behavior not in ("plastic", "lemon", "puddle") and not is_dog_breed
         )
 
         # Slightly inset circular hitbox so dogs glide cleanly through corridors
-        self.collision_radius = min(width, height) * 0.42
+        hitbox_factor = 0.34 if behavior == "puddle" else 0.42
+        self.collision_radius = min(width, height) * hitbox_factor
         self.hit_box = arcade.hitbox.RotatableHitBox(
             _circle_hitbox_points(self.collision_radius),
             position=self.position,
             scale=(1.0, 1.0),
             angle=self.angle,
         )
-        self.angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + DOG_SPRITE_BASE_ANGLE
+        if behavior != "puddle":
+            self.angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + DOG_SPRITE_BASE_ANGLE
 
     def _hits_wall(self, cx: float, cy: float, walls) -> bool:
         if isinstance(walls, WallGrid):
@@ -902,7 +1141,7 @@ class DogSprite(arcade.Sprite):
         walls,
         player: arcade.Sprite | None = None,
     ) -> None:
-        if self.behavior == "lemon":
+        if self.behavior in ("lemon", "puddle"):
             return
 
         if self.behavior == "plastic":
@@ -937,6 +1176,11 @@ class DogSprite(arcade.Sprite):
                 bx, by = self._base_scale
                 pulse = 1.0 + 0.04 * math.sin(self._anim_phase * math.pi)
                 self.scale = (bx * pulse, by / pulse)
+            elif self._is_monster_squish:
+                self._anim_phase += dt * 10.0
+                bx, by = self._base_scale
+                pulse = 1.0 + 0.08 * math.sin(self._anim_phase)
+                self.scale = (bx * pulse, by / pulse)
 
             if self._turn_elapsed >= DOG_RANDOM_PAUSE:
                 self.angle = (self._turn_start_angle + self._turn_delta) % 360.0
@@ -960,6 +1204,11 @@ class DogSprite(arcade.Sprite):
             bx, by = self._base_scale
             stretch = math.sin(self._anim_phase * math.pi) * 0.035
             self.scale = (bx * (1.0 - stretch), by * (1.0 + stretch))
+        elif self._is_monster_squish:
+            self._anim_phase += dt * 8.0
+            bx, by = self._base_scale
+            squish = math.sin(self._anim_phase) * 0.07
+            self.scale = (bx * (1.0 + squish), by * (1.0 - squish))
 
         step = self.speed * dt
         old_x, old_y = self.center_x, self.center_y
@@ -999,6 +1248,293 @@ class DogSprite(arcade.Sprite):
                 )
             else:
                 self._turn_delta = spin_dir * 360.0
+
+
+def create_car_sprite(
+    center_x: float,
+    center_y: float,
+    axis: str = "horizontal",
+    speed_multiplier: float = 1.0,
+    variant_index: int = 0,
+    sprite_path: Path | None = None,
+) -> "CarSprite":
+    return CarSprite(
+        center_x=center_x,
+        center_y=center_y,
+        axis=axis,
+        speed_multiplier=speed_multiplier,
+        variant_index=variant_index,
+        sprite_path=sprite_path,
+    )
+
+
+class CarSprite(arcade.Sprite):
+    """Fast lane charger (city street cars or fantasy sewer tunnel wyrms)."""
+
+    def __init__(
+        self,
+        center_x: float,
+        center_y: float,
+        axis: str = "horizontal",
+        speed_multiplier: float = 1.0,
+        variant_index: int = 0,
+        sprite_path: Path | None = None,
+    ):
+        self.behavior = f"car_{axis}"
+        self.speed = CAR_SPEED * speed_multiplier
+        self.defeatable_with_powerup = False
+        self.pull_radius = 0.0
+        self.pull_strength = 0.0
+
+        if axis == "vertical":
+            self.dir_x, self.dir_y = 0.0, -1.0
+        else:
+            self.dir_x, self.dir_y = 1.0, 0.0
+
+        if sprite_path is not None:
+            resolved_path = sprite_path
+        else:
+            car_pool = [p for p in CAR_SPRITES if p.is_file()]
+            resolved_path = car_pool[variant_index % len(car_pool)] if car_pool else None
+        texture = load_custom_texture(resolved_path)
+        if texture is not None:
+            super().__init__(
+                texture,
+                scale=(CAR_WIDTH / texture.width, CAR_HEIGHT / texture.height),
+                center_x=center_x,
+                center_y=center_y,
+            )
+        else:
+            fallback = arcade.SpriteSolidColor(
+                CAR_WIDTH,
+                CAR_HEIGHT,
+                center_x=center_x,
+                center_y=center_y,
+                color=CAR_COLOR,
+            )
+            super().__init__(
+                fallback.texture,
+                center_x=center_x,
+                center_y=center_y,
+            )
+            self.color = CAR_COLOR
+
+        self.collision_radius = CAR_WIDTH * 0.44
+        half_w = CAR_WIDTH * 0.42
+        half_h = CAR_HEIGHT * 0.42
+        self.hit_box = arcade.hitbox.RotatableHitBox(
+            ((-half_w, -half_h), (half_w, -half_h), (half_w, half_h), (-half_w, half_h)),
+            position=self.position,
+            scale=(1.0, 1.0),
+            angle=self.angle,
+        )
+        self.angle = math.degrees(math.atan2(self.dir_x, self.dir_y))
+        self._rumble_phase = random.uniform(0.0, math.tau)
+        self._base_scale = self.scale
+
+    def get_pull_force(self, target: arcade.Sprite) -> tuple[float, float]:
+        return 0.0, 0.0
+
+    def _hits_wall(self, cx: float, cy: float, walls) -> bool:
+        # Check nose + center of the car so long sedans reverse cleanly before clipping walls
+        nose_dist = CAR_HEIGHT * 0.30
+        if isinstance(walls, WallGrid):
+            return walls.collides_circle(cx, cy, self.collision_radius) or walls.collides_circle(
+                cx + self.dir_x * nose_dist, cy + self.dir_y * nose_dist, self.collision_radius * 0.85
+            )
+        old_pos = self.position
+        self.position = (cx, cy)
+        blocked = bool(arcade.check_for_collision_with_list(self, walls))
+        self.position = old_pos
+        return blocked
+
+    def update_ai(
+        self,
+        dt: float,
+        walls,
+        player: arcade.Sprite | None = None,
+    ) -> None:
+        step = self.speed * dt
+        new_x = self.center_x + self.dir_x * step
+        new_y = self.center_y + self.dir_y * step
+        if self._hits_wall(new_x, new_y, walls):
+            self.dir_x = -self.dir_x
+            self.dir_y = -self.dir_y
+            self.angle = math.degrees(math.atan2(self.dir_x, self.dir_y))
+            alt_x = self.center_x + self.dir_x * step
+            alt_y = self.center_y + self.dir_y * step
+            if not self._hits_wall(alt_x, alt_y, walls):
+                self.position = (alt_x, alt_y)
+        else:
+            self.position = (new_x, new_y)
+
+        # Subtle engine vibration shimmer
+        self._rumble_phase += dt * 28.0
+        bx, by = self._base_scale
+        vib = 1.0 + math.sin(self._rumble_phase) * 0.012
+        self.scale = (bx * vib, by)
+
+
+def create_cat_target_sprite(
+    center_x: float,
+    center_y: float,
+    sprite_path: Path | None = PLAYER_SPRITE,
+    fallback_color: tuple[int, int, int] | arcade.types.Color = PLAYER_COLOR,
+    speed_multiplier: float = 1.0,
+) -> "CatTargetSprite":
+    return CatTargetSprite(
+        center_x=center_x,
+        center_y=center_y,
+        sprite_path=sprite_path,
+        fallback_color=fallback_color,
+        speed_multiplier=speed_multiplier,
+    )
+
+
+class CatTargetSprite(arcade.Sprite):
+    """Fleeing cat target chased by the player dog in World 3 (The Sewers)."""
+
+    def __init__(
+        self,
+        center_x: float,
+        center_y: float,
+        sprite_path: Path | None = PLAYER_SPRITE,
+        fallback_color: tuple[int, int, int] | arcade.types.Color = PLAYER_COLOR,
+        speed_multiplier: float = 1.0,
+    ):
+        self.speed = SEWER_CAT_SPEED * speed_multiplier
+        self.dir_x, self.dir_y = random.choice(_CARDINAL_DIRS)
+        self._idle_frames, self._walk_frames = get_player_animation_textures(sprite_path)
+        self._anim_phase = random.uniform(0.0, 4.0)
+        self._decision_timer = random.uniform(0.15, 0.5)
+        self._pause_timer = 0.0
+        self._was_fleeing = False
+
+        texture = load_custom_texture(sprite_path)
+        if texture is not None:
+            super().__init__(
+                texture,
+                scale=(PLAYER_SIZE / texture.width, PLAYER_SIZE / texture.height),
+                center_x=center_x,
+                center_y=center_y,
+            )
+        else:
+            fallback = arcade.SpriteSolidColor(
+                PLAYER_SIZE,
+                PLAYER_SIZE,
+                center_x=center_x,
+                center_y=center_y,
+                color=fallback_color,
+            )
+            super().__init__(
+                fallback.texture,
+                center_x=center_x,
+                center_y=center_y,
+            )
+            self.color = fallback_color
+
+        self._base_scale = self.scale
+        self.collision_radius = PLAYER_SIZE * 0.32
+        self.hit_box = arcade.hitbox.RotatableHitBox(
+            _circle_hitbox_points(self.collision_radius),
+            position=self.position,
+            scale=(1.0, 1.0),
+            angle=self.angle,
+        )
+        self.angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + PLAYER_SPRITE_BASE_ANGLE
+
+    def _hits_wall(self, cx: float, cy: float, walls) -> bool:
+        if isinstance(walls, WallGrid):
+            return walls.collides_circle(cx, cy, self.collision_radius)
+        old_pos = self.position
+        self.position = (cx, cy)
+        blocked = bool(arcade.check_for_collision_with_list(self, walls))
+        self.position = old_pos
+        return blocked
+
+    def _can_move(self, dx: float, dy: float, dist: float, walls) -> bool:
+        return not self._hits_wall(self.center_x + dx * dist, self.center_y + dy * dist, walls)
+
+    def _choose_direction(self, walls, player: arcade.Sprite | None, probe_dist: float) -> None:
+        reverse = (-self.dir_x, -self.dir_y)
+        open_dirs = [d for d in _CARDINAL_DIRS if self._can_move(d[0], d[1], probe_dist, walls)]
+        if not open_dirs:
+            self.dir_x, self.dir_y = reverse
+            return
+
+        if player is not None:
+            to_px = player.center_x - self.center_x
+            to_py = player.center_y - self.center_y
+            dist = math.hypot(to_px, to_py)
+            if 0 < dist <= SEWER_CAT_FLEE_RANGE:
+                # Actively pick the open corridor pointing farthest away from the chasing dog
+                best = min(open_dirs, key=lambda d: d[0] * to_px + d[1] * to_py)
+                self.dir_x, self.dir_y = best
+                return
+
+        candidates = [d for d in open_dirs if d != reverse] or open_dirs
+        self.dir_x, self.dir_y = random.choice(candidates)
+
+    def update_ai(self, dt: float, walls, player: arcade.Sprite | None = None) -> None:
+        dog_close = False
+        if player is not None:
+            dist = math.hypot(player.center_x - self.center_x, player.center_y - self.center_y)
+            dog_close = dist <= SEWER_CAT_FLEE_RANGE
+
+        if dog_close and not self._was_fleeing:
+            self._decision_timer = 0.0
+            self._pause_timer = 0.0
+        self._was_fleeing = dog_close
+
+        if not dog_close and self._pause_timer > 0.0:
+            self._pause_timer = max(0.0, self._pause_timer - dt)
+            # Idle tail wag while resting
+            self._anim_phase += dt * 4.0
+            if self._idle_frames:
+                tex = self._idle_frames[int(self._anim_phase) % len(self._idle_frames)]
+                if self.texture is not tex:
+                    self.texture = tex
+            return
+
+        self._decision_timer -= dt
+        cur_speed = self.speed if dog_close else self.speed * 0.55
+        step = cur_speed * dt
+        probe = max(step, 10.0)
+
+        if self._decision_timer <= 0.0:
+            self._decision_timer = 0.22 if dog_close else random.uniform(0.9, 1.8)
+            if dog_close:
+                self._choose_direction(walls, player, probe)
+            elif random.random() < 0.25:
+                self._pause_timer = random.uniform(0.6, 1.4)
+                return
+
+        old_x, old_y = self.center_x, self.center_y
+        new_x = old_x + self.dir_x * step
+        new_y = old_y + self.dir_y * step
+        if self._hits_wall(new_x, new_y, walls):
+            self._choose_direction(walls, player, probe)
+            new_x = old_x + self.dir_x * step
+            new_y = old_y + self.dir_y * step
+            if not self._hits_wall(new_x, new_y, walls):
+                self.position = (new_x, new_y)
+        else:
+            self.position = (new_x, new_y)
+
+        target_angle = math.degrees(math.atan2(self.dir_x, self.dir_y)) + PLAYER_SPRITE_BASE_ANGLE
+        angle_diff = (target_angle - self.angle + 180.0) % 360.0 - 180.0
+        if abs(angle_diff) > 0.1:
+            max_turn = PLAYER_TURN_SPEED * 1.2 * dt
+            if abs(angle_diff) <= max_turn:
+                self.angle = target_angle
+            else:
+                self.angle += math.copysign(max_turn, angle_diff)
+
+        self._anim_phase += dt * (11.0 if dog_close else 6.5)
+        if self._walk_frames:
+            tex = self._walk_frames[int(self._anim_phase) % len(self._walk_frames)]
+            if self.texture is not tex:
+                self.texture = tex
 
 
 def create_cockroach_sprite(center_x: float, center_y: float) -> "CockroachSprite":
@@ -1123,7 +1659,7 @@ class CockroachSprite(arcade.Sprite):
                 self.angle += math.copysign(max_turn, angle_diff)
 
 
-SOLID_TILES = frozenset({"#", "D", "T", "K", "F", "X", "O", "M"})
+SOLID_TILES = frozenset({"#", "D", "T", "K", "F", "X", "O", "M", "N", "A", "Y", "Q"})
 
 
 class WallGrid:
@@ -1200,7 +1736,7 @@ def sync_entity_shadow(
         shadow.position = (new_x, new_y)
     if shadow.angle != entity.angle:
         shadow.angle = entity.angle
-    if isinstance(entity, DogSprite) and shadow.texture is not entity.texture:
+    if isinstance(entity, (DogSprite, CatTargetSprite)) and shadow.texture is not entity.texture:
         shadow.texture = entity.texture
 
     if height_ratio > 0.0:

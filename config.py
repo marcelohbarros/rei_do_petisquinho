@@ -25,6 +25,8 @@ PLAYER_HURT_FLASH_DURATION = 0.45  # seconds of red screen flash after losing a 
 LEVEL_TRANSITION_CLOSE_DURATION = 0.55  # seconds for iris wipe to close on level clear
 LEVEL_TRANSITION_HOLD_DURATION = 0.15  # brief dark beat while next level loads
 LEVEL_TRANSITION_OPEN_DURATION = 0.55  # seconds for iris wipe to open on the next level
+SLIDE_DISPLAY_DURATION = 4.0  # seconds each intro slide stays on screen (0 = manual only)
+SLIDE_FADE_DURATION = 0.45  # seconds for fade-in / fade-out between intro slides
 HEART_SIZE = 36  # HUD heart icon size in virtual 1080p pixels
 HEART_SPACING = 44  # horizontal center-to-center spacing between hearts
 TREAT_BAR_ICON_SIZE = 34  # HUD treat icon size next to the treat bar
@@ -44,6 +46,15 @@ PLASTIC_RADIUS = 220.0  # plastic pull aura radius (world pixels)
 PLASTIC_STRENGTH = 2400.0  # max pull acceleration (pixels per second^2)
 PLASTIC_AIR_FACTOR = 0.30  # reduced pull while the player is airborne/jumping
 LEMON_SIZE = 64
+PUDDLE_SIZE = 60
+CAR_WIDTH = 52
+CAR_HEIGHT = 90
+CAR_SPEED = 275.0  # city street car speed (pixels per second)
+CAR_SPEED_STEP_PER_LEVEL = 0.08  # +8% car speed per city level
+SEWER_CAT_SPEED = 180.0  # fleeing cat speed in World 3 (catchable by the 320px/s player dog)
+SEWER_CAT_FLEE_RANGE = 260.0  # distance at which sewer cats actively flee from the dog
+WATER_CURRENT_SPEED = 165.0  # upward pull speed of nature river streams (world pixels/sec)
+WATER_CURRENT_AIR_FACTOR = 0.25  # reduced stream pull while the player is airborne/jumping
 COCKROACH_WIDTH = 16
 COCKROACH_HEIGHT = 32
 COCKROACH_SPEED = 200.0  # cockroach run speed (pixels per second)
@@ -73,6 +84,7 @@ DEV_UNDEFEATABLE = False
 LEVELS_DIR = Path(__file__).parent / "levels"
 SETTINGS_FILE = Path(__file__).parent / "settings.json"
 SPRITES_DIR = Path(__file__).parent / "assets" / "sprites"
+SLIDES_DIR = Path(__file__).parent / "assets" / "slides"
 
 # Custom Sprites (drop PNG/JPG/WEBP images into assets/sprites/ or change paths here)
 PIXELATED_SPRITES = True
@@ -91,10 +103,22 @@ TREAT_SPRITES = [
 ]
 FLOOR_SPRITE = SPRITES_DIR / "floor.png"
 KITCHEN_FLOOR_SPRITE = SPRITES_DIR / "floor_kitchen.png"
+SIDEWALK_SPRITE = SPRITES_DIR / "sidewalk.png"
+ASPHALT_SPRITE = SPRITES_DIR / "asphalt.png"
+BUILDING_WALL_SPRITE = SPRITES_DIR / "building_wall.png"
+PARK_GRASS_SPRITE = SPRITES_DIR / "park_grass.png"
 DOG_SPRITE = SPRITES_DIR / "dog.png"
+DOG_BROWN_SPRITE = SPRITES_DIR / "dog_brown.png"
+DOG_DARK_SPRITE = SPRITES_DIR / "dog_dark.png"
 DOG_SPRITE_BASE_ANGLE = 0.0
+CAR_SPRITES = [
+    SPRITES_DIR / "car_red.png",
+    SPRITES_DIR / "car_blue.png",
+    SPRITES_DIR / "car_taxi.png",
+]
 PLASTIC_SPRITE = SPRITES_DIR / "plastic.png"
 LEMON_SPRITE = SPRITES_DIR / "lemon.png"
+PUDDLE_SPRITE = SPRITES_DIR / "puddle.png"
 COCKROACH_SPRITE = SPRITES_DIR / "cockroach.png"
 COCKROACH_SPRITE_BASE_ANGLE = 0.0
 HEART_FULL_SPRITE = SPRITES_DIR / "heart.png"
@@ -107,6 +131,40 @@ SOFA_SPRITE = SPRITES_DIR / "sofa.png"
 BOX_SPRITE = SPRITES_DIR / "box.png"
 OVEN_SPRITE = SPRITES_DIR / "oven.png"
 COUNTER_SPRITE = SPRITES_DIR / "counter.png"
+BENCH_SPRITE = SPRITES_DIR / "bench.png"
+TRASHCAN_SPRITE = SPRITES_DIR / "trashcan.png"
+BUSH_SPRITE = SPRITES_DIR / "bush.png"
+HYDRANT_SPRITE = SPRITES_DIR / "hydrant.png"
+SEWER_FLOOR_SPRITE = SPRITES_DIR / "sewer_floor.png"
+SEWER_WATER_SPRITE = SPRITES_DIR / "sewer_water.png"
+SEWER_WALL_SPRITE = SPRITES_DIR / "sewer_wall.png"
+MOSS_PATCH_SPRITE = SPRITES_DIR / "moss_patch.png"
+SEWER_PIPE_SPRITE = SPRITES_DIR / "sewer_pipe.png"
+BARREL_SPRITE = SPRITES_DIR / "barrel.png"
+GIANT_MUSHROOM_SPRITE = SPRITES_DIR / "giant_mushroom.png"
+CRYSTAL_SPRITE = SPRITES_DIR / "crystal.png"
+TOXIC_SLIME_SPRITE = SPRITES_DIR / "toxic_slime.png"
+SLIME_MONSTER_SPRITE = SPRITES_DIR / "slime_monster.png"
+SEWER_GATOR_SPRITE = SPRITES_DIR / "sewer_gator.png"
+SEWER_WISP_SPRITE = SPRITES_DIR / "sewer_wisp.png"
+SEWER_WORM_SPRITE = SPRITES_DIR / "sewer_worm.png"
+WHIRLPOOL_SPRITE = SPRITES_DIR / "whirlpool.png"
+SPORE_BLOCKER_SPRITE = SPRITES_DIR / "spore_blocker.png"
+NATURE_GRASS_SPRITE = SPRITES_DIR / "nature_grass.png"
+RIVER_WATER_SPRITE = SPRITES_DIR / "river_water.png"
+FOREST_TREE_SPRITE = SPRITES_DIR / "forest_tree.png"
+FLOWER_PATCH_SPRITE = SPRITES_DIR / "flower_patch.png"
+FALLEN_LOG_SPRITE = SPRITES_DIR / "fallen_log.png"
+TREE_STUMP_SPRITE = SPRITES_DIR / "tree_stump.png"
+BERRY_BUSH_SPRITE = SPRITES_DIR / "berry_bush.png"
+BOULDER_SPRITE = SPRITES_DIR / "boulder.png"
+BRAMBLE_SPRITE = SPRITES_DIR / "bramble.png"
+SNAKE_SPRITE = SPRITES_DIR / "snake.png"
+WOLF_SPRITE = SPRITES_DIR / "wolf.png"
+HORNET_SPRITE = SPRITES_DIR / "hornet.png"
+WILD_BOAR_SPRITE = SPRITES_DIR / "wild_boar.png"
+QUICKSAND_SPRITE = SPRITES_DIR / "quicksand.png"
+BEEHIVE_SPRITE = SPRITES_DIR / "beehive.png"
 MENU_BG_IMAGE = SPRITES_DIR / "menu.png"
 MENU_BG_DIM_ALPHA = 90  # subtle dark overlay (0-255) over menu_bg image for text readability
 
@@ -130,6 +188,38 @@ BOX_COLOR = (192, 142, 88)
 OVEN_COLOR = (188, 194, 202)
 COUNTER_COLOR = (218, 212, 200)
 KITCHEN_FLOOR_COLOR = (224, 232, 236)
+SIDEWALK_COLOR = (192, 188, 178)
+ASPHALT_COLOR = (66, 70, 78)
+BUILDING_WALL_COLOR = (78, 86, 98)
+PARK_GRASS_COLOR = (78, 152, 68)
+BENCH_COLOR = (168, 108, 56)
+TRASHCAN_COLOR = (62, 108, 88)
+BUSH_COLOR = (68, 148, 64)
+HYDRANT_COLOR = (212, 44, 42)
+PUDDLE_COLOR = (92, 174, 224)
+CAR_COLOR = (208, 48, 52)
+SEWER_FLOOR_COLOR = (102, 110, 108)
+SEWER_WATER_COLOR = (28, 92, 84)
+SEWER_WALL_COLOR = (56, 66, 70)
+MOSS_PATCH_COLOR = (52, 128, 78)
+SEWER_PIPE_COLOR = (96, 110, 114)
+BARREL_COLOR = (128, 82, 44)
+GIANT_MUSHROOM_COLOR = (166, 78, 224)
+CRYSTAL_COLOR = (68, 224, 208)
+TOXIC_SLIME_COLOR = (82, 218, 76)
+SEWER_MONSTER_COLOR = (128, 62, 174)
+NATURE_GRASS_COLOR = (104, 158, 86)
+RIVER_WATER_COLOR = (36, 132, 184)
+FOREST_TREE_COLOR = (34, 80, 38)
+FLOWER_PATCH_COLOR = (116, 178, 86)
+FALLEN_LOG_COLOR = (122, 78, 44)
+TREE_STUMP_COLOR = (168, 124, 74)
+BERRY_BUSH_COLOR = (54, 136, 54)
+BOULDER_COLOR = (134, 140, 146)
+BRAMBLE_COLOR = (96, 62, 42)
+NATURE_DANGER_COLOR = (68, 156, 74)
+QUICKSAND_COLOR = (194, 154, 82)
+BEEHIVE_COLOR = (244, 184, 46)
 POWERUP_GLOW_COLOR = (255, 225, 50)
 SHADOW_COLOR = (0, 0, 0, 100)
 WALL_SHADOW_SIZE = 10  # thickness of wall drop shadows in world pixels
@@ -139,6 +229,34 @@ TEXT_BORDER_WIDTH = 2
 TEXT_BORDER_COLOR = arcade.color.BLACK
 UI_FONT_NAME = "Kenney Mini Square"
 TITLE_FONT_NAME = "Kenney Pixel Square"
+
+# Playable Worlds (each world lives in levels/<id>/ with numbered 1.txt, 2.txt, ...)
+WORLDS = [
+    {
+        "id": 1,
+        "name": "World 1 - The House",
+        "folder": "1",
+        "theme": "house",
+    },
+    {
+        "id": 2,
+        "name": "World 2 - The City",
+        "folder": "2",
+        "theme": "city",
+    },
+    {
+        "id": 3,
+        "name": "World 3 - The Sewers",
+        "folder": "3",
+        "theme": "sewer",
+    },
+    {
+        "id": 4,
+        "name": "World 4 - Nature",
+        "folder": "4",
+        "theme": "nature",
+    },
+]
 
 # Playable Characters (drop player.png, player_2.png .. player_5.png into assets/sprites/)
 CHARACTERS = [

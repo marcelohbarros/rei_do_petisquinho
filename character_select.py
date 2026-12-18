@@ -10,10 +10,12 @@ from config import (
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
 )
-from game import GameView, get_available_levels
+from game import GameView
 from settings import settings
+from slides import IntroSlidesView
 from sprites import clear_texture_cache, create_sprite, get_player_animation_textures
 from ui import OutlinedText, create_virtual_camera, update_virtual_camera
+from worlds import get_all_world_levels, get_world, get_world_levels, get_world_slides, get_worlds
 
 CARD_WIDTH = 280
 CARD_HEIGHT = 360
@@ -31,7 +33,9 @@ class CharacterSelectView(arcade.View):
         super().__init__()
         self.gui_camera = create_virtual_camera(self.window)
         self.selected_index = selected_index % len(CHARACTERS)
-        self.available_levels = get_available_levels() or [1]
+        self.worlds = [w for w in get_worlds() if get_world_levels(w["id"])] or [get_world(1)]
+        self.selected_world_idx = 0
+        self.all_world_levels = get_all_world_levels() or [(1, 1)]
         self.selected_level_idx = 0
 
         clear_texture_cache()
@@ -103,11 +107,18 @@ class CharacterSelectView(arcade.View):
             font_size=32,
             anchor_x="center",
         )
-        controls_hint = (
-            "Left/Right: character  |  Up/Down: level  |  Enter/A: play  |  Esc/B: back"
-            if settings.dev_mode
-            else "Left/Right, 1-5 or Stick/D-Pad to select  |  Enter/A to play  |  Esc/B to go back"
-        )
+        if settings.dev_mode:
+            controls_hint = (
+                "Left/Right: character  |  Up/Down: world & level  |  Enter/A: play  |  Esc/B: back"
+            )
+        elif len(self.worlds) > 1:
+            controls_hint = (
+                "Left/Right: character  |  Up/Down: world  |  Enter/A: play  |  Esc/B: back"
+            )
+        else:
+            controls_hint = (
+                "Left/Right, 1-5 or Stick/D-Pad to select  |  Enter/A to play  |  Esc/B to go back"
+            )
         self.controls_text = OutlinedText(
             controls_hint,
             VIRTUAL_WIDTH / 2,
@@ -128,19 +139,36 @@ class CharacterSelectView(arcade.View):
                 name.color = arcade.color.LIGHT_GRAY
 
         if settings.dev_mode:
-            lvl = self.available_levels[self.selected_level_idx]
-            self.level_text.text = (
-                f"[DEV MODE]   Starting Level:  < {lvl} / {self.available_levels[-1]} >"
-            )
+            wid, lvl = self.all_world_levels[self.selected_level_idx]
+            w_name = get_world(wid)["name"]
+            w_total = len(get_world_levels(wid)) or 1
+            self.level_text.text = f"[DEV]  < {w_name}  |  Level {lvl} / {w_total} >"
+        else:
+            world = self.worlds[self.selected_world_idx]
+            if len(self.worlds) > 1:
+                self.level_text.text = f"< {world['name']} >"
+            else:
+                self.level_text.text = world["name"]
 
     def _start_game(self):
         selected_char = CHARACTERS[self.selected_index]
-        start_level = (
-            self.available_levels[self.selected_level_idx] if settings.dev_mode else 1
-        )
-        game_view = GameView(character=selected_char)
-        game_view.setup(start_level)
-        self.window.show_view(game_view)
+        if settings.dev_mode:
+            start_world, start_level = self.all_world_levels[self.selected_level_idx]
+        else:
+            start_world = self.worlds[self.selected_world_idx]["id"]
+            w_levels = get_world_levels(start_world)
+            start_level = w_levels[0] if w_levels else 1
+
+        def launch_level():
+            game_view = GameView(character=selected_char, world_number=start_world)
+            game_view.setup(start_level, world_number=start_world)
+            self.window.show_view(game_view)
+
+        slide_paths = get_world_slides(start_world)
+        if slide_paths:
+            self.window.show_view(IntroSlidesView(slide_paths, on_finish=launch_level))
+        else:
+            launch_level()
 
     def _go_back(self):
         from menu import MenuView
@@ -199,8 +227,7 @@ class CharacterSelectView(arcade.View):
                 badge.draw()
                 name.draw()
 
-            if settings.dev_mode:
-                self.level_text.draw()
+            self.level_text.draw()
             self.controls_text.draw()
 
     def on_key_press(self, key, modifiers):
@@ -211,10 +238,16 @@ class CharacterSelectView(arcade.View):
             self.selected_index = (self.selected_index + 1) % len(CHARACTERS)
             self._refresh_selection()
         elif settings.dev_mode and key in (arcade.key.UP, arcade.key.W):
-            self.selected_level_idx = (self.selected_level_idx + 1) % len(self.available_levels)
+            self.selected_level_idx = (self.selected_level_idx + 1) % len(self.all_world_levels)
             self._refresh_selection()
         elif settings.dev_mode and key in (arcade.key.DOWN, arcade.key.S):
-            self.selected_level_idx = (self.selected_level_idx - 1) % len(self.available_levels)
+            self.selected_level_idx = (self.selected_level_idx - 1) % len(self.all_world_levels)
+            self._refresh_selection()
+        elif len(self.worlds) > 1 and key in (arcade.key.UP, arcade.key.W):
+            self.selected_world_idx = (self.selected_world_idx + 1) % len(self.worlds)
+            self._refresh_selection()
+        elif len(self.worlds) > 1 and key in (arcade.key.DOWN, arcade.key.S):
+            self.selected_world_idx = (self.selected_world_idx - 1) % len(self.worlds)
             self._refresh_selection()
         elif arcade.key.KEY_1 <= key <= arcade.key.KEY_5:
             idx = key - arcade.key.KEY_1

@@ -1,53 +1,135 @@
 from PIL import Image, ImageDraw
 import arcade
 from config import (
+    ASPHALT_COLOR,
+    ASPHALT_SPRITE,
+    BARREL_COLOR,
+    BARREL_SPRITE,
     BED_COLOR,
     BED_SPRITE,
+    BEEHIVE_COLOR,
+    BEEHIVE_SPRITE,
+    BENCH_COLOR,
+    BENCH_SPRITE,
+    BERRY_BUSH_COLOR,
+    BERRY_BUSH_SPRITE,
+    BOULDER_COLOR,
+    BOULDER_SPRITE,
     BOX_COLOR,
     BOX_SPRITE,
+    BRAMBLE_COLOR,
+    BRAMBLE_SPRITE,
+    BUILDING_WALL_COLOR,
+    BUILDING_WALL_SPRITE,
+    BUSH_COLOR,
+    BUSH_SPRITE,
+    CAR_COLOR,
+    CAR_SPRITES,
     CHAIR_COLOR,
     CHAIR_SPRITE,
     COCKROACH_COLOR,
     COCKROACH_SPRITE,
     COUNTER_COLOR,
     COUNTER_SPRITE,
+    CRYSTAL_COLOR,
+    CRYSTAL_SPRITE,
+    DOG_BROWN_SPRITE,
     DOG_COLOR,
+    DOG_DARK_SPRITE,
     DOG_SPRITE,
+    FALLEN_LOG_COLOR,
+    FALLEN_LOG_SPRITE,
     FLOOR_SPRITE,
+    FLOWER_PATCH_COLOR,
+    FLOWER_PATCH_SPRITE,
+    FOREST_TREE_COLOR,
+    FOREST_TREE_SPRITE,
     GAME_BG_COLOR,
+    GIANT_MUSHROOM_COLOR,
+    GIANT_MUSHROOM_SPRITE,
+    HORNET_SPRITE,
+    HYDRANT_COLOR,
+    HYDRANT_SPRITE,
     KITCHEN_FLOOR_COLOR,
     KITCHEN_FLOOR_SPRITE,
     LEMON_COLOR,
     LEMON_SPRITE,
     LEVELS_DIR,
     MENU_BG_COLOR,
+    MOSS_PATCH_COLOR,
+    MOSS_PATCH_SPRITE,
+    NATURE_DANGER_COLOR,
+    NATURE_GRASS_COLOR,
+    NATURE_GRASS_SPRITE,
     OVEN_COLOR,
     OVEN_SPRITE,
+    PARK_GRASS_COLOR,
+    PARK_GRASS_SPRITE,
     PIXELATED_SPRITES,
     PLASTIC_COLOR,
     PLASTIC_SPRITE,
     PLAYER_COLOR,
     PLAYER_SPRITE,
+    PUDDLE_COLOR,
+    PUDDLE_SPRITE,
+    QUICKSAND_COLOR,
+    QUICKSAND_SPRITE,
+    RIVER_WATER_COLOR,
+    RIVER_WATER_SPRITE,
     RUG_COLOR,
     RUG_SPRITE,
+    SEWER_FLOOR_COLOR,
+    SEWER_FLOOR_SPRITE,
+    SEWER_GATOR_SPRITE,
+    SEWER_MONSTER_COLOR,
+    SEWER_PIPE_COLOR,
+    SEWER_PIPE_SPRITE,
+    SEWER_WALL_COLOR,
+    SEWER_WALL_SPRITE,
+    SEWER_WATER_COLOR,
+    SEWER_WATER_SPRITE,
+    SEWER_WISP_SPRITE,
+    SEWER_WORM_SPRITE,
+    SIDEWALK_COLOR,
+    SIDEWALK_SPRITE,
+    SLIME_MONSTER_SPRITE,
+    SNAKE_SPRITE,
     SOFA_COLOR,
     SOFA_SPRITE,
+    SPORE_BLOCKER_SPRITE,
     TABLE_COLOR,
     TABLE_SPRITE,
+    TOXIC_SLIME_COLOR,
+    TOXIC_SLIME_SPRITE,
+    TRASHCAN_COLOR,
+    TRASHCAN_SPRITE,
     TREAT_COLOR,
     TREAT_SPRITE,
+    TREE_STUMP_COLOR,
+    TREE_STUMP_SPRITE,
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
     WALL_COLOR,
     WALL_SPRITE,
+    WHIRLPOOL_SPRITE,
+    WILD_BOAR_SPRITE,
+    WOLF_SPRITE,
 )
-from game import GameView, get_available_levels, load_level_map
+from game import GameView, load_level_map
 from sprites import clear_texture_cache, create_sprite, find_decor_blocks
 from ui import (
     OutlinedText,
     create_virtual_camera,
     screen_to_virtual,
     update_virtual_camera,
+)
+from worlds import (
+    get_level_path,
+    get_world,
+    get_world_dir,
+    get_world_levels,
+    get_world_slides_dir,
+    get_worlds,
 )
 
 # Layout constants in 1920x1080 virtual coordinates
@@ -58,7 +140,7 @@ CANVAS_PADDING = 28
 MIN_COLS, MAX_COLS = 10, 44
 MIN_ROWS, MAX_ROWS = 8, 32
 
-PALETTE_ITEMS = [
+HOUSE_PALETTE_ITEMS = [
     {"char": "#", "key": "1", "label": "Wall", "sprite": WALL_SPRITE, "color": WALL_COLOR, "badge": ""},
     {"char": ".", "key": "2", "label": "Eraser", "sprite": None, "color": (235, 130, 155), "badge": ""},
     {"char": "P", "key": "3", "label": "Player", "sprite": PLAYER_SPRITE, "color": PLAYER_COLOR, "badge": ""},
@@ -80,8 +162,85 @@ PALETTE_ITEMS = [
     {"char": "M", "key": "M", "label": "Counter", "sprite": COUNTER_SPRITE, "color": COUNTER_COLOR, "badge": ""},
     {"char": "L", "key": "L", "label": "Tile", "sprite": KITCHEN_FLOOR_SPRITE, "color": KITCHEN_FLOOR_COLOR, "badge": ""},
 ]
-PALETTE_BY_CHAR = {item["char"]: item for item in PALETTE_ITEMS}
-DECOR_CHARS = frozenset({"U", "D", "T", "K", "F", "X", "O", "M"})
+
+CITY_PALETTE_ITEMS = [
+    {"char": "#", "key": "1", "label": "Bldg", "sprite": BUILDING_WALL_SPRITE, "color": BUILDING_WALL_COLOR, "badge": ""},
+    {"char": ".", "key": "2", "label": "Eraser", "sprite": None, "color": (235, 130, 155), "badge": ""},
+    {"char": "P", "key": "3", "label": "Player", "sprite": PLAYER_SPRITE, "color": PLAYER_COLOR, "badge": ""},
+    {"char": "G", "key": "4", "label": "Treat", "sprite": TREAT_SPRITE, "color": TREAT_COLOR, "badge": ""},
+    {"char": "H", "key": "5", "label": "Dog H", "sprite": DOG_BROWN_SPRITE, "color": DOG_COLOR, "badge": "H"},
+    {"char": "V", "key": "6", "label": "Dog V", "sprite": DOG_SPRITE, "color": DOG_COLOR, "badge": "V"},
+    {"char": "E", "key": "7", "label": "Dog E", "sprite": DOG_DARK_SPRITE, "color": DOG_COLOR, "badge": "E"},
+    {"char": "R", "key": "-", "label": "Dog R", "sprite": DOG_BROWN_SPRITE, "color": DOG_COLOR, "badge": "R"},
+    {"char": "Z", "key": "F", "label": "Car H", "sprite": CAR_SPRITES[0], "color": CAR_COLOR, "badge": "H"},
+    {"char": "W", "key": "I", "label": "Car V", "sprite": CAR_SPRITES[2], "color": CAR_COLOR, "badge": "V"},
+    {"char": "J", "key": "J", "label": "Puddle", "sprite": PUDDLE_SPRITE, "color": PUDDLE_COLOR, "badge": ""},
+    {"char": "S", "key": "8", "label": "Plastic", "sprite": PLASTIC_SPRITE, "color": PLASTIC_COLOR, "badge": ""},
+    {"char": "B", "key": "9", "label": "Lemon", "sprite": LEMON_SPRITE, "color": LEMON_COLOR, "badge": ""},
+    {"char": "C", "key": "0", "label": "Barata", "sprite": COCKROACH_SPRITE, "color": COCKROACH_COLOR, "badge": ""},
+    {"char": "L", "key": "L", "label": "Road", "sprite": ASPHALT_SPRITE, "color": ASPHALT_COLOR, "badge": ""},
+    {"char": "U", "key": "U", "label": "Grass", "sprite": PARK_GRASS_SPRITE, "color": PARK_GRASS_COLOR, "badge": ""},
+    {"char": "N", "key": "O", "label": "Bench", "sprite": BENCH_SPRITE, "color": BENCH_COLOR, "badge": ""},
+    {"char": "A", "key": "K", "label": "Trash", "sprite": TRASHCAN_SPRITE, "color": TRASHCAN_COLOR, "badge": ""},
+    {"char": "Y", "key": "Y", "label": "Bush", "sprite": BUSH_SPRITE, "color": BUSH_COLOR, "badge": ""},
+    {"char": "Q", "key": "Q", "label": "Hydrant", "sprite": HYDRANT_SPRITE, "color": HYDRANT_COLOR, "badge": ""},
+    {"char": "X", "key": "X", "label": "Box", "sprite": BOX_SPRITE, "color": BOX_COLOR, "badge": ""},
+]
+
+SEWER_PALETTE_ITEMS = [
+    {"char": "#", "key": "1", "label": "Brick", "sprite": SEWER_WALL_SPRITE, "color": SEWER_WALL_COLOR, "badge": ""},
+    {"char": ".", "key": "2", "label": "Eraser", "sprite": None, "color": (235, 130, 155), "badge": ""},
+    {"char": "P", "key": "3", "label": "Dog", "sprite": DOG_SPRITE, "color": DOG_COLOR, "badge": ""},
+    {"char": "G", "key": "4", "label": "Cat", "sprite": PLAYER_SPRITE, "color": PLAYER_COLOR, "badge": ""},
+    {"char": "H", "key": "5", "label": "Slime H", "sprite": SLIME_MONSTER_SPRITE, "color": TOXIC_SLIME_COLOR, "badge": "H"},
+    {"char": "V", "key": "6", "label": "Slime V", "sprite": SLIME_MONSTER_SPRITE, "color": TOXIC_SLIME_COLOR, "badge": "V"},
+    {"char": "E", "key": "7", "label": "Gator", "sprite": SEWER_GATOR_SPRITE, "color": MOSS_PATCH_COLOR, "badge": "E"},
+    {"char": "R", "key": "-", "label": "Wisp", "sprite": SEWER_WISP_SPRITE, "color": SEWER_MONSTER_COLOR, "badge": "R"},
+    {"char": "Z", "key": "F", "label": "Wyrm H", "sprite": SEWER_WORM_SPRITE, "color": SEWER_MONSTER_COLOR, "badge": "H"},
+    {"char": "W", "key": "I", "label": "Wyrm V", "sprite": SEWER_WORM_SPRITE, "color": SEWER_MONSTER_COLOR, "badge": "V"},
+    {"char": "J", "key": "J", "label": "Acid", "sprite": TOXIC_SLIME_SPRITE, "color": TOXIC_SLIME_COLOR, "badge": ""},
+    {"char": "S", "key": "8", "label": "Vortex", "sprite": WHIRLPOOL_SPRITE, "color": PLASTIC_COLOR, "badge": ""},
+    {"char": "B", "key": "9", "label": "Spore", "sprite": SPORE_BLOCKER_SPRITE, "color": LEMON_COLOR, "badge": ""},
+    {"char": "C", "key": "0", "label": "Barata", "sprite": COCKROACH_SPRITE, "color": COCKROACH_COLOR, "badge": ""},
+    {"char": "L", "key": "L", "label": "Stream", "sprite": SEWER_WATER_SPRITE, "color": SEWER_WATER_COLOR, "badge": ""},
+    {"char": "U", "key": "U", "label": "Moss", "sprite": MOSS_PATCH_SPRITE, "color": MOSS_PATCH_COLOR, "badge": ""},
+    {"char": "N", "key": "O", "label": "Pipe", "sprite": SEWER_PIPE_SPRITE, "color": SEWER_PIPE_COLOR, "badge": ""},
+    {"char": "A", "key": "K", "label": "Barrel", "sprite": BARREL_SPRITE, "color": BARREL_COLOR, "badge": ""},
+    {"char": "Y", "key": "Y", "label": "Shroom", "sprite": GIANT_MUSHROOM_SPRITE, "color": GIANT_MUSHROOM_COLOR, "badge": ""},
+    {"char": "Q", "key": "Q", "label": "Crystal", "sprite": CRYSTAL_SPRITE, "color": CRYSTAL_COLOR, "badge": ""},
+    {"char": "X", "key": "X", "label": "Box", "sprite": BOX_SPRITE, "color": BOX_COLOR, "badge": ""},
+]
+
+NATURE_PALETTE_ITEMS = [
+    {"char": "#", "key": "1", "label": "Tree", "sprite": FOREST_TREE_SPRITE, "color": FOREST_TREE_COLOR, "badge": ""},
+    {"char": ".", "key": "2", "label": "Eraser", "sprite": None, "color": (235, 130, 155), "badge": ""},
+    {"char": "P", "key": "3", "label": "Player", "sprite": PLAYER_SPRITE, "color": PLAYER_COLOR, "badge": ""},
+    {"char": "G", "key": "4", "label": "Treat", "sprite": TREAT_SPRITE, "color": TREAT_COLOR, "badge": ""},
+    {"char": "H", "key": "5", "label": "Snake H", "sprite": SNAKE_SPRITE, "color": NATURE_DANGER_COLOR, "badge": "H"},
+    {"char": "V", "key": "6", "label": "Snake V", "sprite": SNAKE_SPRITE, "color": NATURE_DANGER_COLOR, "badge": "V"},
+    {"char": "E", "key": "7", "label": "Wolf", "sprite": WOLF_SPRITE, "color": NATURE_DANGER_COLOR, "badge": "E"},
+    {"char": "R", "key": "-", "label": "Hornet", "sprite": HORNET_SPRITE, "color": BEEHIVE_COLOR, "badge": "R"},
+    {"char": "Z", "key": "F", "label": "Boar H", "sprite": WILD_BOAR_SPRITE, "color": FALLEN_LOG_COLOR, "badge": "H"},
+    {"char": "W", "key": "I", "label": "Boar V", "sprite": WILD_BOAR_SPRITE, "color": FALLEN_LOG_COLOR, "badge": "V"},
+    {"char": "J", "key": "J", "label": "Bramble", "sprite": BRAMBLE_SPRITE, "color": BRAMBLE_COLOR, "badge": ""},
+    {"char": "S", "key": "8", "label": "Sand", "sprite": QUICKSAND_SPRITE, "color": QUICKSAND_COLOR, "badge": ""},
+    {"char": "B", "key": "9", "label": "Hive", "sprite": BEEHIVE_SPRITE, "color": BEEHIVE_COLOR, "badge": ""},
+    {"char": "C", "key": "0", "label": "Barata", "sprite": COCKROACH_SPRITE, "color": COCKROACH_COLOR, "badge": ""},
+    {"char": "L", "key": "L", "label": "Stream", "sprite": RIVER_WATER_SPRITE, "color": RIVER_WATER_COLOR, "badge": ""},
+    {"char": "U", "key": "U", "label": "Flowers", "sprite": FLOWER_PATCH_SPRITE, "color": FLOWER_PATCH_COLOR, "badge": ""},
+    {"char": "N", "key": "O", "label": "Log", "sprite": FALLEN_LOG_SPRITE, "color": FALLEN_LOG_COLOR, "badge": ""},
+    {"char": "A", "key": "K", "label": "Stump", "sprite": TREE_STUMP_SPRITE, "color": TREE_STUMP_COLOR, "badge": ""},
+    {"char": "Y", "key": "Y", "label": "Berry", "sprite": BERRY_BUSH_SPRITE, "color": BERRY_BUSH_COLOR, "badge": ""},
+    {"char": "Q", "key": "Q", "label": "Boulder", "sprite": BOULDER_SPRITE, "color": BOULDER_COLOR, "badge": ""},
+    {"char": "X", "key": "X", "label": "Box", "sprite": BOX_SPRITE, "color": BOX_COLOR, "badge": ""},
+]
+
+PALETTE_ITEMS = HOUSE_PALETTE_ITEMS
+PALETTE_BY_CHAR = {
+    item["char"]: item
+    for item in (HOUSE_PALETTE_ITEMS + CITY_PALETTE_ITEMS + SEWER_PALETTE_ITEMS + NATURE_PALETTE_ITEMS)
+}
+DECOR_CHARS = frozenset({"U", "D", "T", "K", "F", "X", "O", "M", "N", "A", "Y", "Q"})
 
 BAR_BG = (24, 30, 38)
 BTN_BG = (48, 60, 74)
@@ -126,13 +285,14 @@ def _make_blank_grid(cols: int = 26, rows: int = 18) -> list[list[str]]:
 
 
 class LevelEditorView(arcade.View):
-    def __init__(self, level_number: int | None = None):
+    def __init__(self, level_number: int | None = None, world_number: int = 1):
         super().__init__()
         self.gui_camera = create_virtual_camera(self.window)
         clear_texture_cache()
 
-        levels = get_available_levels()
-        if level_number is not None and (LEVELS_DIR / f"{level_number}.txt").is_file():
+        self.world_number = world_number
+        levels = get_world_levels(self.world_number)
+        if level_number is not None and get_level_path(self.world_number, level_number).is_file():
             self.level_number = level_number
         elif levels:
             self.level_number = levels[0]
@@ -174,6 +334,7 @@ class LevelEditorView(arcade.View):
         self._preview_char: str | None = None
 
         # Bottom palette sprites & hit rects
+        self.active_palette: list[dict] = HOUSE_PALETTE_ITEMS
         self.palette_rects: list[tuple[float, float, float, float]] = []
         self.palette_sprites = arcade.SpriteList()
         self.palette_labels: list[OutlinedText] = []
@@ -191,17 +352,17 @@ class LevelEditorView(arcade.View):
         )
         self.size_text = OutlinedText(
             "",
-            520,
+            585,
             VIRTUAL_HEIGHT - 56,
             arcade.color.LIGHT_GRAY,
-            font_size=22,
+            font_size=20,
         )
         self.coord_text = OutlinedText(
             "",
-            1180,
+            1225,
             VIRTUAL_HEIGHT - 56,
             arcade.color.GOLD,
-            font_size=20,
+            font_size=18,
         )
         self.status_text = OutlinedText(
             "",
@@ -229,15 +390,18 @@ class LevelEditorView(arcade.View):
         y = VIRTUAL_HEIGHT - 68
         h = 48
         specs = [
-            ("prev_level", 315, 52, "<", BTN_BG),
-            ("next_level", 375, 52, ">", BTN_BG),
-            ("new_level", 435, 72, "+New", BTN_BG),
-            ("w_dec", 675, 52, "W-", BTN_BG),
-            ("w_inc", 735, 52, "W+", BTN_BG),
-            ("h_dec", 795, 52, "H-", BTN_BG),
-            ("h_inc", 855, 52, "H+", BTN_BG),
-            ("undo", 940, 100, "Undo", BTN_BG),
-            ("clear", 1052, 108, "Clear", BTN_BG),
+            ("prev_world", 250, 44, "W<", BTN_BG),
+            ("next_world", 298, 44, "W>", BTN_BG),
+            ("new_world", 346, 50, "+W", BTN_BG),
+            ("prev_level", 408, 44, "<", BTN_BG),
+            ("next_level", 456, 44, ">", BTN_BG),
+            ("new_level", 504, 66, "+New", BTN_BG),
+            ("w_dec", 720, 48, "W-", BTN_BG),
+            ("w_inc", 772, 48, "W+", BTN_BG),
+            ("h_dec", 824, 48, "H-", BTN_BG),
+            ("h_inc", 876, 48, "H+", BTN_BG),
+            ("undo", 948, 96, "Undo", BTN_BG),
+            ("clear", 1052, 102, "Clear", BTN_BG),
             ("save", 1410, 130, "Save", BTN_ACCENT_BG),
             ("playtest", 1554, 175, "Playtest", BTN_PLAY_BG),
             ("menu", 1743, 145, "Menu", BTN_BG),
@@ -250,14 +414,32 @@ class LevelEditorView(arcade.View):
                 left + width / 2,
                 y + 13,
                 arcade.color.WHITE,
-                font_size=22,
+                font_size=19,
                 anchor_x="center",
             )
             self.buttons.append((action, rect, txt, bg))
 
+    def _world_theme(self) -> str:
+        return get_world(self.world_number).get("theme", "house")
+
+    def _palette_info(self, ch: str) -> dict | None:
+        for item in self.active_palette:
+            if item["char"] == ch:
+                return item
+        return PALETTE_BY_CHAR.get(ch)
+
     def _build_palette(self):
-        count = len(PALETTE_ITEMS)
-        slot_w = 88
+        theme = self._world_theme()
+        if theme == "sewer":
+            self.active_palette = SEWER_PALETTE_ITEMS
+        elif theme == "nature":
+            self.active_palette = NATURE_PALETTE_ITEMS
+        elif theme == "city":
+            self.active_palette = CITY_PALETTE_ITEMS
+        else:
+            self.active_palette = HOUSE_PALETTE_ITEMS
+        count = len(self.active_palette)
+        slot_w = 84 if count > 20 else 88
         slot_h = 88
         gap = 5
         total_w = count * slot_w + (count - 1) * gap
@@ -271,7 +453,7 @@ class LevelEditorView(arcade.View):
 
         eraser_tex = _get_eraser_texture()
 
-        for i, item in enumerate(PALETTE_ITEMS):
+        for i, item in enumerate(self.active_palette):
             left = start_x + i * (slot_w + gap)
             self.palette_rects.append((left, bottom, slot_w, slot_h))
 
@@ -287,8 +469,12 @@ class LevelEditorView(arcade.View):
                 )
             elif item["char"] in ("C", "D"):
                 icon = create_sprite(item["sprite"], 18, 36, icon_x, icon_y, item["color"])
-            elif item["char"] in ("T", "F"):
+            elif item["char"] in ("T", "F", "N"):
                 icon = create_sprite(item["sprite"], 44, 22, icon_x, icon_y, item["color"])
+            elif item["char"] in ("Z", "W"):
+                icon = create_sprite(item["sprite"], 22, 38, icon_x, icon_y, item["color"])
+                if item["char"] == "Z":
+                    icon.angle = 90.0
             elif item["char"] in ("H", "V", "E", "R"):
                 icon = create_sprite(item["sprite"], 27, 36, icon_x, icon_y, item["color"])
             else:
@@ -340,12 +526,17 @@ class LevelEditorView(arcade.View):
         return cx, cy
 
     def _make_cell_sprite(self, ch: str, cx: float, cy: float) -> arcade.Sprite | None:
-        info = PALETTE_BY_CHAR.get(ch)
+        info = self._palette_info(ch)
         if info is None or ch == "." or ch in DECOR_CHARS:
             return None
         ts = self.tile_px
         if ch == "C":
             return create_sprite(info["sprite"], ts * 0.40, ts * 0.80, cx, cy, info["color"])
+        if ch in ("Z", "W"):
+            sp = create_sprite(info["sprite"], ts * 0.65, ts * 1.15, cx, cy, info["color"])
+            if ch == "Z":
+                sp.angle = 90.0
+            return sp
         if ch in ("H", "V", "E", "R"):
             return create_sprite(info["sprite"], ts * 0.68, ts * 0.90, cx, cy, info["color"])
         if ch == "G":
@@ -355,23 +546,48 @@ class LevelEditorView(arcade.View):
         return create_sprite(info["sprite"], ts, ts, cx, cy, info["color"])
 
     def _rebuild_decor_sprites(self) -> None:
-        """Render merged multi-tile rugs, beds, tables, and chairs on the editor canvas."""
+        """Render merged multi-tile decor on the editor canvas."""
         self.decor_sprites = arcade.SpriteList()
         rows = len(self.grid)
         ts = self.tile_px
         rug_blocks, furniture_blocks = find_decor_blocks(self.grid)
+        theme = self._world_theme()
+        if theme == "sewer":
+            patch_sprite, patch_color = MOSS_PATCH_SPRITE, MOSS_PATCH_COLOR
+        elif theme == "nature":
+            patch_sprite, patch_color = FLOWER_PATCH_SPRITE, FLOWER_PATCH_COLOR
+        elif theme == "city":
+            patch_sprite, patch_color = PARK_GRASS_SPRITE, PARK_GRASS_COLOR
+        else:
+            patch_sprite, patch_color = RUG_SPRITE, RUG_COLOR
 
         for r, c, wt, ht in rug_blocks:
             cx = self.grid_left + (c + wt / 2.0) * ts
             cy = self.grid_bottom + (rows - r - ht / 2.0) * ts
             self.decor_sprites.append(
-                create_sprite(RUG_SPRITE, wt * ts, ht * ts, cx, cy, RUG_COLOR)
+                create_sprite(patch_sprite, wt * ts, ht * ts, cx, cy, patch_color)
             )
 
         def _grid_ch(rr: int, cc: int) -> str:
             if 0 <= rr < rows and 0 <= cc < len(self.grid[rr]):
                 return self.grid[rr][cc]
             return ""
+
+        if theme == "sewer":
+            n_spec = (SEWER_PIPE_SPRITE, SEWER_PIPE_COLOR)
+            a_spec = (BARREL_SPRITE, BARREL_COLOR)
+            y_spec = (GIANT_MUSHROOM_SPRITE, GIANT_MUSHROOM_COLOR)
+            q_spec = (CRYSTAL_SPRITE, CRYSTAL_COLOR)
+        elif theme == "nature":
+            n_spec = (FALLEN_LOG_SPRITE, FALLEN_LOG_COLOR)
+            a_spec = (TREE_STUMP_SPRITE, TREE_STUMP_COLOR)
+            y_spec = (BERRY_BUSH_SPRITE, BERRY_BUSH_COLOR)
+            q_spec = (BOULDER_SPRITE, BOULDER_COLOR)
+        else:
+            n_spec = (BENCH_SPRITE, BENCH_COLOR)
+            a_spec = (TRASHCAN_SPRITE, TRASHCAN_COLOR)
+            y_spec = (BUSH_SPRITE, BUSH_COLOR)
+            q_spec = (HYDRANT_SPRITE, HYDRANT_COLOR)
 
         spec = {
             "D": (BED_SPRITE, BED_COLOR),
@@ -381,6 +597,10 @@ class LevelEditorView(arcade.View):
             "X": (BOX_SPRITE, BOX_COLOR),
             "O": (OVEN_SPRITE, OVEN_COLOR),
             "M": (COUNTER_SPRITE, COUNTER_COLOR),
+            "N": n_spec,
+            "A": a_spec,
+            "Y": y_spec,
+            "Q": q_spec,
         }
         for ch, r, c, wt, ht in furniture_blocks:
             path, color = spec[ch]
@@ -389,7 +609,7 @@ class LevelEditorView(arcade.View):
             if ch == "D" and (wt, ht) == (2, 1):
                 sp = create_sprite(path, ts, ts * 2, cx, cy, color)
                 sp.angle = -90.0
-            elif ch in ("T", "F") and (wt, ht) == (1, 2):
+            elif ch in ("T", "F", "N") and (wt, ht) == (1, 2):
                 sp = create_sprite(path, ts * 2, ts, cx, cy, color)
                 sp.angle = 90.0
             else:
@@ -420,7 +640,16 @@ class LevelEditorView(arcade.View):
                 del self.cell_floor_map[key]
         else:
             if existing_floor is None:
-                fl = create_sprite(FLOOR_SPRITE, ts, ts, cx, cy, GAME_BG_COLOR)
+                theme = self._world_theme()
+                if theme == "sewer":
+                    fl_sprite, fl_color = SEWER_FLOOR_SPRITE, SEWER_FLOOR_COLOR
+                elif theme == "nature":
+                    fl_sprite, fl_color = NATURE_GRASS_SPRITE, NATURE_GRASS_COLOR
+                elif theme == "city":
+                    fl_sprite, fl_color = SIDEWALK_SPRITE, SIDEWALK_COLOR
+                else:
+                    fl_sprite, fl_color = FLOOR_SPRITE, GAME_BG_COLOR
+                fl = create_sprite(fl_sprite, ts, ts, cx, cy, fl_color)
                 self.floor_sprites.append(fl)
                 self.cell_floor_map[key] = fl
 
@@ -436,7 +665,7 @@ class LevelEditorView(arcade.View):
 
         # Replace badge text (H / V / E)
         self.cell_badge_map.pop(key, None)
-        info = PALETTE_BY_CHAR.get(ch)
+        info = self._palette_info(ch)
         if info and info["badge"]:
             self.cell_badge_map[key] = OutlinedText(
                 info["badge"],
@@ -449,7 +678,7 @@ class LevelEditorView(arcade.View):
             )
 
     def _load_level(self, level_number: int):
-        path = LEVELS_DIR / f"{level_number}.txt"
+        path = get_level_path(self.world_number, level_number)
         self.level_number = level_number
         self.undo_stack.clear()
         self.dirty = False
@@ -471,7 +700,7 @@ class LevelEditorView(arcade.View):
 
     def _refresh_header(self):
         star = " *" if self.dirty else ""
-        self.header_text.text = f"Level {self.level_number}{star}"
+        self.header_text.text = f"W{self.world_number} - L{self.level_number}{star}"
         rows = len(self.grid)
         cols = len(self.grid[0]) if rows else 0
         self.size_text.text = f"{cols} x {rows}"
@@ -536,11 +765,11 @@ class LevelEditorView(arcade.View):
                     center_y=cy,
                 )
             elif self.selected_char in DECOR_CHARS:
-                info = PALETTE_BY_CHAR[self.selected_char]
+                info = self._palette_info(self.selected_char)
                 ts = self.tile_px
                 if self.selected_char == "D":
                     sp = create_sprite(info["sprite"], ts * 0.5, ts, cx, cy, info["color"])
-                elif self.selected_char in ("T", "F"):
+                elif self.selected_char in ("T", "F", "N"):
                     sp = create_sprite(info["sprite"], ts, ts * 0.5, cx, cy, info["color"])
                 else:
                     sp = create_sprite(info["sprite"], ts, ts, cx, cy, info["color"])
@@ -606,8 +835,8 @@ class LevelEditorView(arcade.View):
                         self.grid[rr][cc] = "."
                         self._sync_cell_visual(rr, cc)
 
-        # Stamp full multi-tile footprint on empty interior floor when placing Rug/Bed/Table/Sofa
-        footprint = {"U": (2, 2), "D": (1, 2), "T": (2, 1), "F": (2, 1)}.get(ch)
+        # Stamp full multi-tile footprint on empty interior floor when placing multi-tile decor
+        footprint = {"U": (2, 2), "D": (1, 2), "T": (2, 1), "F": (2, 1), "N": (2, 1)}.get(ch)
         painted = [(r, c)]
         if footprint is not None and prev_ch == ".":
             fw, fh = footprint
@@ -671,30 +900,73 @@ class LevelEditorView(arcade.View):
             self._set_status("Place a Player (P) before saving!", arcade.color.SALMON, 3.0)
             return False
         if not has_treat:
-            self._set_status("Place at least one Treat (G) before saving!", arcade.color.SALMON, 3.0)
+            goal_label = "Cat" if self._world_theme() == "sewer" else "Treat"
+            self._set_status(
+                f"Place at least one {goal_label} (G) before saving!", arcade.color.SALMON, 3.0
+            )
             return False
 
-        LEVELS_DIR.mkdir(parents=True, exist_ok=True)
-        path = LEVELS_DIR / f"{self.level_number}.txt"
+        world_dir = get_world_dir(self.world_number)
+        world_dir.mkdir(parents=True, exist_ok=True)
+        get_world_slides_dir(self.world_number).mkdir(parents=True, exist_ok=True)
+        path = get_level_path(self.world_number, self.level_number)
         content = "\n".join("".join(row) for row in self.grid) + "\n"
         path.write_text(content, encoding="utf-8")
         self.dirty = False
         self._refresh_header()
-        self._set_status(f"Saved levels/{self.level_number}.txt!", arcade.color.LIGHT_GREEN)
+        self._set_status(
+            f"Saved {world_dir.name}/{self.level_number}.txt!", arcade.color.LIGHT_GREEN
+        )
         return True
 
+    def _switch_world(self, delta: int) -> None:
+        world_ids = [w["id"] for w in get_worlds()]
+        if self.world_number not in world_ids:
+            world_ids.append(self.world_number)
+            world_ids.sort()
+        idx = world_ids.index(self.world_number)
+        self.world_number = world_ids[(idx + delta) % len(world_ids)]
+        self._build_palette()
+        levels = get_world_levels(self.world_number)
+        first_level = levels[0] if levels else 1
+        self._load_level(first_level)
+        self._set_status(
+            f"Switched to World {self.world_number} (Level {first_level})",
+            arcade.color.LIGHT_GRAY,
+            1.8,
+        )
+
+    def _create_new_world(self) -> None:
+        world_ids = [w["id"] for w in get_worlds()]
+        next_world = (max(world_ids) + 1) if world_ids else 1
+        self.world_number = next_world
+        self.level_number = 1
+        self.undo_stack.clear()
+        self.grid = _make_blank_grid()
+        self.dirty = True
+        self._rebuild_grid_sprites()
+        self._refresh_header()
+        if len(self.grid) > 2 and len(self.grid[0]) > 2:
+            self.hover_cell = (1, 1)
+            self._sync_hover_preview()
+        self._set_status(
+            f"Created World {next_world} - Level 1 (unsaved)", arcade.color.GOLD, 2.5
+        )
+
     def _switch_level(self, delta: int) -> None:
-        levels = get_available_levels()
+        levels = get_world_levels(self.world_number)
         if self.level_number not in levels:
             levels.append(self.level_number)
             levels.sort()
         idx = levels.index(self.level_number)
         target = levels[(idx + delta) % len(levels)]
         self._load_level(target)
-        self._set_status(f"Loaded Level {target}", arcade.color.LIGHT_GRAY, 1.5)
+        self._set_status(
+            f"Loaded World {self.world_number} - Level {target}", arcade.color.LIGHT_GRAY, 1.5
+        )
 
     def _create_new_level(self) -> None:
-        levels = get_available_levels()
+        levels = get_world_levels(self.world_number)
         next_num = (max(levels) + 1) if levels else 1
         self.level_number = next_num
         self.undo_stack.clear()
@@ -706,7 +978,11 @@ class LevelEditorView(arcade.View):
         if len(self.grid) > 2 and len(self.grid[0]) > 2:
             self.hover_cell = (1, 1)
             self._sync_hover_preview()
-        self._set_status(f"Created new Level {next_num} (unsaved)", arcade.color.GOLD, 2.5)
+        self._set_status(
+            f"Created World {self.world_number} - Level {next_num} (unsaved)",
+            arcade.color.GOLD,
+            2.5,
+        )
 
     def _clear_interior(self) -> None:
         self._push_undo()
@@ -725,8 +1001,11 @@ class LevelEditorView(arcade.View):
     def _playtest(self) -> None:
         if not self._save_level():
             return
-        game_view = GameView(return_to_editor=self.level_number)
-        game_view.setup(self.level_number)
+        game_view = GameView(
+            return_to_editor=(self.world_number, self.level_number),
+            world_number=self.world_number,
+        )
+        game_view.setup(self.level_number, world_number=self.world_number)
         self.window.show_view(game_view)
 
     def _go_to_menu(self) -> None:
@@ -735,7 +1014,13 @@ class LevelEditorView(arcade.View):
         self.window.show_view(MenuView())
 
     def _trigger_button(self, action: str) -> None:
-        if action == "prev_level":
+        if action == "prev_world":
+            self._switch_world(-1)
+        elif action == "next_world":
+            self._switch_world(1)
+        elif action == "new_world":
+            self._create_new_world()
+        elif action == "prev_level":
             self._switch_level(-1)
         elif action == "next_level":
             self._switch_level(1)
@@ -803,7 +1088,7 @@ class LevelEditorView(arcade.View):
                     self._trigger_button(action)
                     return
 
-            for item, rect in zip(PALETTE_ITEMS, self.palette_rects):
+            for item, rect in zip(self.active_palette, self.palette_rects):
                 if _rect_contains(rect, vx, vy):
                     self.selected_char = item["char"]
                     self._sync_hover_preview()
@@ -837,28 +1122,35 @@ class LevelEditorView(arcade.View):
             self._go_to_menu()
             return
 
-        # Tool selection via 1-9, 0, -, or Backspace/Delete for Eraser
+        # Tool selection via active palette hotkeys
+        key_name_map = {
+            "1": arcade.key.KEY_1,
+            "2": arcade.key.KEY_2,
+            "3": arcade.key.KEY_3,
+            "4": arcade.key.KEY_4,
+            "5": arcade.key.KEY_5,
+            "6": arcade.key.KEY_6,
+            "7": arcade.key.KEY_7,
+            "8": arcade.key.KEY_8,
+            "9": arcade.key.KEY_9,
+            "0": arcade.key.KEY_0,
+            "-": arcade.key.MINUS,
+            "U": arcade.key.U,
+            "I": arcade.key.I,
+            "O": arcade.key.O,
+            "K": arcade.key.K,
+            "F": arcade.key.F,
+            "X": arcade.key.X,
+            "J": arcade.key.J,
+            "M": arcade.key.M,
+            "L": arcade.key.L,
+            "Y": arcade.key.Y,
+            "Q": arcade.key.Q,
+        }
         key_to_char = {
-            arcade.key.KEY_1: "#",
-            arcade.key.KEY_2: ".",
-            arcade.key.KEY_3: "P",
-            arcade.key.KEY_4: "G",
-            arcade.key.KEY_5: "H",
-            arcade.key.KEY_6: "V",
-            arcade.key.KEY_7: "E",
-            arcade.key.KEY_8: "S",
-            arcade.key.KEY_9: "B",
-            arcade.key.KEY_0: "C",
-            arcade.key.MINUS: "R",
-            arcade.key.U: "U",
-            arcade.key.I: "D",
-            arcade.key.O: "T",
-            arcade.key.K: "K",
-            arcade.key.F: "F",
-            arcade.key.X: "X",
-            arcade.key.J: "O",
-            arcade.key.M: "M",
-            arcade.key.L: "L",
+            key_name_map[item["key"]]: item["char"]
+            for item in self.active_palette
+            if item["key"] in key_name_map
         }
         if key in key_to_char:
             self.selected_char = key_to_char[key]
@@ -973,7 +1265,7 @@ class LevelEditorView(arcade.View):
                 txt.draw()
 
             # Bottom palette
-            for item, rect in zip(PALETTE_ITEMS, self.palette_rects):
+            for item, rect in zip(self.active_palette, self.palette_rects):
                 selected = item["char"] == self.selected_char
                 fill = CARD_SELECTED_BG if selected else CARD_BG
                 border = arcade.color.GOLD if selected else (90, 104, 120)

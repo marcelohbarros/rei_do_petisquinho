@@ -4,11 +4,26 @@ import random
 import time
 import arcade
 from config import (
+    BARREL_COLOR,
+    BARREL_SPRITE,
     BED_COLOR,
     BED_SPRITE,
+    BEEHIVE_SPRITE,
+    BENCH_COLOR,
+    BENCH_SPRITE,
+    BERRY_BUSH_COLOR,
+    BERRY_BUSH_SPRITE,
+    BOULDER_COLOR,
+    BOULDER_SPRITE,
     BOX_COLOR,
     BOX_SPRITE,
+    BRAMBLE_SPRITE,
+    BUILDING_WALL_COLOR,
+    BUILDING_WALL_SPRITE,
+    BUSH_COLOR,
+    BUSH_SPRITE,
     CAMERA_ZOOM,
+    CAR_SPEED_STEP_PER_LEVEL,
     CHAIR_COLOR,
     CHAIR_SPRITE,
     CHARACTERS,
@@ -20,17 +35,33 @@ from config import (
     COCKROACH_WIDTH,
     COUNTER_COLOR,
     COUNTER_SPRITE,
+    CRYSTAL_COLOR,
+    CRYSTAL_SPRITE,
+    DOG_BROWN_SPRITE,
     DOG_CHASE_STEP_PER_LEVEL,
+    DOG_COLOR,
+    DOG_DARK_SPRITE,
+    DOG_HEIGHT,
     DOG_SPEED_STEP_PER_LEVEL,
+    DOG_SPRITE,
+    DOG_WIDTH,
+    FALLEN_LOG_COLOR,
+    FALLEN_LOG_SPRITE,
+    FOREST_TREE_COLOR,
+    FOREST_TREE_SPRITE,
     FPS_UPDATE_INTERVAL,
     FURNITURE_ELEVATION_RATIO,
     GAME_BG_COLOR,
+    GIANT_MUSHROOM_COLOR,
+    GIANT_MUSHROOM_SPRITE,
     HEART_SIZE,
     HEART_SPACING,
+    HORNET_SPRITE,
+    HYDRANT_COLOR,
+    HYDRANT_SPRITE,
     LEVEL_TRANSITION_CLOSE_DURATION,
     LEVEL_TRANSITION_HOLD_DURATION,
     LEVEL_TRANSITION_OPEN_DURATION,
-    LEVELS_DIR,
     MAX_DELTA_TIME,
     OVEN_COLOR,
     OVEN_SPRITE,
@@ -50,12 +81,26 @@ from config import (
     PLAYER_SIZE,
     PLAYER_SPEED,
     POWERUP_GLOW_COLOR,
+    QUICKSAND_SPRITE,
+    SEWER_GATOR_SPRITE,
+    SEWER_PIPE_COLOR,
+    SEWER_PIPE_SPRITE,
+    SEWER_WALL_COLOR,
+    SEWER_WALL_SPRITE,
+    SEWER_WISP_SPRITE,
+    SEWER_WORM_SPRITE,
+    SLIME_MONSTER_SPRITE,
+    SNAKE_SPRITE,
     SOFA_COLOR,
     SOFA_SPRITE,
+    SPORE_BLOCKER_SPRITE,
     TABLE_COLOR,
     TABLE_SPRITE,
     TILE_SIZE,
     TITLE_FONT_NAME,
+    TOXIC_SLIME_SPRITE,
+    TRASHCAN_COLOR,
+    TRASHCAN_SPRITE,
     TREAT_BAR_HEIGHT,
     TREAT_BAR_ICON_SIZE,
     TREAT_BAR_ICON_SPRITE,
@@ -64,10 +109,17 @@ from config import (
     TREAT_SIZE,
     TREAT_SPRITE,
     TREAT_SPRITES,
+    TREE_STUMP_COLOR,
+    TREE_STUMP_SPRITE,
     VIRTUAL_HEIGHT,
     VIRTUAL_WIDTH,
     WALL_COLOR,
     WALL_SPRITE,
+    WATER_CURRENT_AIR_FACTOR,
+    WATER_CURRENT_SPEED,
+    WHIRLPOOL_SPRITE,
+    WILD_BOAR_SPRITE,
+    WOLF_SPRITE,
 )
 from gamepad import gamepad
 from settings import settings
@@ -75,20 +127,34 @@ from sprites import (
     WallGrid,
     build_baked_floor_texture,
     clear_texture_cache,
+    create_car_sprite,
+    create_cat_target_sprite,
     create_cockroach_sprite,
     create_dog_sprite,
     create_entity_shadow,
     create_player_sprite,
     create_sprite,
     find_decor_blocks,
+    get_dog_animation_textures,
     get_glow_texture,
     get_heart_textures,
     get_iris_mask_texture,
+    get_nature_water_cells,
     get_player_animation_textures,
     get_ring_texture,
+    get_water_animation_textures,
+    get_water_cells,
     sync_entity_shadow,
 )
 from ui import OutlinedText, create_virtual_camera, update_virtual_camera
+from worlds import (
+    get_all_world_levels,
+    get_level_path,
+    get_next_world_level,
+    get_world,
+    get_world_levels,
+    get_world_slides,
+)
 
 
 def load_level_map(level_file: Path) -> list[str]:
@@ -96,16 +162,17 @@ def load_level_map(level_file: Path) -> list[str]:
     return [line for line in lines if line]
 
 
-def get_available_levels() -> list[int]:
-    levels = []
-    for path in LEVELS_DIR.glob("*.txt"):
-        if path.stem.isdigit():
-            levels.append(int(path.stem))
-    return sorted(levels)
+def get_available_levels(world_id: int = 1) -> list[int]:
+    return get_world_levels(world_id)
 
 
 class GameView(arcade.View):
-    def __init__(self, character: dict | None = None, return_to_editor: int | None = None):
+    def __init__(
+        self,
+        character: dict | None = None,
+        return_to_editor: tuple[int, int] | None = None,
+        world_number: int = 1,
+    ):
         super().__init__()
         self.character = character or CHARACTERS[0]
         self.return_to_editor = return_to_editor
@@ -115,6 +182,9 @@ class GameView(arcade.View):
         self.bg_texture: arcade.Texture | None = None
         self.bg_atlas: arcade.DefaultTextureAtlas | None = None
         self.bg_rect: arcade.Rect | None = None
+        self.water_frame_lists: list[arcade.SpriteList] = []
+        self._water_anim_time = 0.0
+        self._water_anim_fps = 16.0
         self.aura_sprites = arcade.SpriteList()
         self.glow_sprites = arcade.SpriteList()
         self.furniture_shadows = arcade.SpriteList()
@@ -122,6 +192,7 @@ class GameView(arcade.View):
         self.player_list = arcade.SpriteList()
         self.walls = arcade.SpriteList(use_spatial_hash=True)
         self.furniture = arcade.SpriteList(use_spatial_hash=True)
+        self.puddles = arcade.SpriteList(use_spatial_hash=True)
         self.treats = arcade.SpriteList(use_spatial_hash=True)
         self.cockroaches = arcade.SpriteList()
         self.dogs = arcade.SpriteList()
@@ -133,17 +204,22 @@ class GameView(arcade.View):
         self.dog_shadow_pairs: list[tuple[arcade.Sprite, arcade.Sprite]] = []
         self.plastic_aura_pairs: list[tuple[arcade.Sprite, arcade.Sprite, arcade.Sprite]] = []
         self.cockroach_shadow_pairs: list[tuple[arcade.Sprite, arcade.Sprite]] = []
+        self.cat_target_pairs: list[tuple[arcade.Sprite, arcade.Sprite]] = []
         self.treat_shadows: dict[arcade.Sprite, arcade.Sprite] = {}
+        self.water_stream_cells: set[tuple[int, int]] = set()
+        self.map_rows = 0
         self.wall_grid: WallGrid | None = None
         self.ground_physics = None
         self.air_physics = None
         self._perf_upd_ms = 0.0
         self._perf_drw_ms = 0.0
+        self.world_number = world_number
         self.level_number = 1
-        self.total_levels = len(get_available_levels()) or 1
+        self.total_levels = len(get_world_levels(world_number)) or 1
         self.state = "playing"  # playing | transition | victory | game_over
         self._transition_phase = ""  # closing | hold | opening
         self._transition_timer = 0.0
+        self._transition_next_world = world_number
         self._transition_next_level = 1
         self._transition_center = (VIRTUAL_WIDTH / 2, VIRTUAL_HEIGHT / 2)
         iris_tex, self._iris_hole_ratio = get_iris_mask_texture()
@@ -254,19 +330,26 @@ class GameView(arcade.View):
             self.heart_sprites.append(heart)
         self._sync_hearts()
 
-    def _build_treat_bar_icon(self):
+    def _build_treat_bar_icon(self, is_sewer: bool = False):
         self.treat_icon_sprites = arcade.SpriteList()
         bar_left = VIRTUAL_WIDTH - 30 - TREAT_BAR_WIDTH
         icon_cx = bar_left - 10 - TREAT_BAR_ICON_SIZE / 2
-        icon_path = TREAT_BAR_ICON_SPRITE if TREAT_BAR_ICON_SPRITE.is_file() else TREAT_SPRITE
+        if is_sewer:
+            icon_path = CHARACTERS[0]["sprite"]
+            fallback_color = CHARACTERS[0]["color"]
+            fallback_angle = 0
+        else:
+            icon_path = TREAT_BAR_ICON_SPRITE if TREAT_BAR_ICON_SPRITE.is_file() else TREAT_SPRITE
+            fallback_color = TREAT_COLOR
+            fallback_angle = 45
         icon = create_sprite(
             icon_path,
             TREAT_BAR_ICON_SIZE,
             TREAT_BAR_ICON_SIZE,
             icon_cx,
             VIRTUAL_HEIGHT - 44,
-            TREAT_COLOR,
-            fallback_angle=45,
+            fallback_color,
+            fallback_angle=fallback_angle,
         )
         self.treat_bar_icon = icon
         self._treat_icon_base_scale = icon.scale
@@ -333,16 +416,28 @@ class GameView(arcade.View):
             self.dev_text.text = ""
         self._sync_hearts()
 
-    def setup(self, level_number: int = 1, reset_lives: bool = False):
+    def setup(
+        self,
+        level_number: int = 1,
+        reset_lives: bool = False,
+        world_number: int | None = None,
+    ):
         clear_texture_cache()
+        if world_number is not None:
+            self.world_number = world_number
         if reset_lives:
             self.lives = PLAYER_MAX_LIVES
         self._treat_bar_fill = 0.0
         self._treat_pop_timer = 0.0
+        world_info = get_world(self.world_number)
+        world_theme = world_info.get("theme", "house")
+        is_city = world_theme == "city"
+        is_sewer = world_theme == "sewer"
+        is_nature = world_theme == "nature"
         self._build_heart_bar()
-        self._build_treat_bar_icon()
+        self._build_treat_bar_icon(is_sewer=is_sewer)
         self._build_powerup_bar_icon()
-        available_levels = get_available_levels()
+        available_levels = get_world_levels(self.world_number)
         self.total_levels = len(available_levels) or 1
         self.level_number = level_number
         self.state = "playing"
@@ -356,6 +451,7 @@ class GameView(arcade.View):
         self.player_list = arcade.SpriteList()
         self.walls = arcade.SpriteList(use_spatial_hash=True)
         self.furniture = arcade.SpriteList(use_spatial_hash=True)
+        self.puddles = arcade.SpriteList(use_spatial_hash=True)
         self.treats = arcade.SpriteList(use_spatial_hash=True)
         self.cockroaches = arcade.SpriteList()
         self.dogs = arcade.SpriteList()
@@ -365,7 +461,9 @@ class GameView(arcade.View):
         self.dog_shadow_pairs = []
         self.plastic_aura_pairs = []
         self.cockroach_shadow_pairs = []
+        self.cat_target_pairs = []
         self.treat_shadows = {}
+        self.water_stream_cells = set()
         self.score = 0
         self.held_keys.clear()
         self.vel_x = 0.0
@@ -386,24 +484,47 @@ class GameView(arcade.View):
         self.invincible_timer = 0.0
         self.hurt_flash_timer = 0.0
         self._heart_pulse = 0.0
-        self.heart_sprites = arcade.SpriteList()
-        self._heart_full_tex: arcade.Texture | None = None
-        self._heart_empty_tex: arcade.Texture | None = None
-        self._build_heart_bar()
 
-        difficulty_tier = max(0, level_number - 2)
+        difficulty_tier = max(0, (self.world_number - 1) * 5 + level_number - 2)
         dog_speed_mult = 1.0 + difficulty_tier * DOG_SPEED_STEP_PER_LEVEL
         dog_chase_mult = 1.0 + difficulty_tier * DOG_CHASE_STEP_PER_LEVEL
+        car_speed_mult = 1.0 + max(0, level_number - 1) * CAR_SPEED_STEP_PER_LEVEL
 
-        level_map = load_level_map(LEVELS_DIR / f"{level_number}.txt")
+        level_map = load_level_map(get_level_path(self.world_number, level_number))
         rows = len(level_map)
         cols = max(len(row) for row in level_map)
+        self.map_rows = rows
         self.map_width = cols * TILE_SIZE
         self.map_height = rows * TILE_SIZE
         self.wall_grid = WallGrid(level_map, TILE_SIZE)
+        self.water_stream_cells = get_nature_water_cells(level_map) if is_nature else set()
+        self.water_frame_lists = []
+        self._water_anim_time = 0.0
+        self._water_anim_fps = 18.0 if is_nature else 10.0
 
-        # Bake static floor + wall shadows into a single opaque GPU texture
-        self.bg_texture = build_baked_floor_texture(level_map)
+        animated_water_cells = (
+            get_water_cells(level_map, world_theme) if (is_nature or is_sewer) else set()
+        )
+        if animated_water_cells:
+            water_frames = get_water_animation_textures(world_theme)
+            for tex in water_frames:
+                frame_list = arcade.SpriteList()
+                sx = TILE_SIZE / tex.width
+                sy = TILE_SIZE / tex.height
+                for r, c in animated_water_cells:
+                    wx = c * TILE_SIZE + TILE_SIZE / 2
+                    wy = (rows - 1 - r) * TILE_SIZE + TILE_SIZE / 2
+                    frame_list.append(
+                        arcade.Sprite(tex, scale=(sx, sy), center_x=wx, center_y=wy)
+                    )
+                self.water_frame_lists.append(frame_list)
+
+        # Bake static floor + riverbanks/curbs + wall shadows (transparent over animated water)
+        self.bg_texture = build_baked_floor_texture(
+            level_map,
+            theme=world_theme,
+            transparent_water=bool(self.water_frame_lists),
+        )
         self.bg_atlas = arcade.DefaultTextureAtlas(
             (self.map_width + 4, self.map_height + 4),
             border=0,
@@ -416,11 +537,42 @@ class GameView(arcade.View):
         glow_tex = get_glow_texture()
         r_a, g_a, b_a = PLASTIC_AURA_COLOR
         treat_pool = [p for p in TREAT_SPRITES if p.is_file()] or [TREAT_SPRITE]
+        if is_sewer:
+            wall_sprite_path = SEWER_WALL_SPRITE
+            wall_fallback_color = SEWER_WALL_COLOR
+        elif is_nature:
+            wall_sprite_path = FOREST_TREE_SPRITE
+            wall_fallback_color = FOREST_TREE_COLOR
+        elif is_city:
+            wall_sprite_path = BUILDING_WALL_SPRITE
+            wall_fallback_color = BUILDING_WALL_COLOR
+        else:
+            wall_sprite_path = WALL_SPRITE
+            wall_fallback_color = WALL_COLOR
+        car_counter = 0
+        dog_counter = 0
+        cat_counter = 0
 
         def _cell_at(r: int, c: int) -> str:
             if 0 <= r < rows and 0 <= c < len(level_map[r]):
                 return level_map[r][c]
             return ""
+
+        if is_sewer:
+            n_spec = (SEWER_PIPE_SPRITE, SEWER_PIPE_COLOR)
+            a_spec = (BARREL_SPRITE, BARREL_COLOR)
+            y_spec = (GIANT_MUSHROOM_SPRITE, GIANT_MUSHROOM_COLOR)
+            q_spec = (CRYSTAL_SPRITE, CRYSTAL_COLOR)
+        elif is_nature:
+            n_spec = (FALLEN_LOG_SPRITE, FALLEN_LOG_COLOR)
+            a_spec = (TREE_STUMP_SPRITE, TREE_STUMP_COLOR)
+            y_spec = (BERRY_BUSH_SPRITE, BERRY_BUSH_COLOR)
+            q_spec = (BOULDER_SPRITE, BOULDER_COLOR)
+        else:
+            n_spec = (BENCH_SPRITE, BENCH_COLOR)
+            a_spec = (TRASHCAN_SPRITE, TRASHCAN_COLOR)
+            y_spec = (BUSH_SPRITE, BUSH_COLOR)
+            q_spec = (HYDRANT_SPRITE, HYDRANT_COLOR)
 
         furniture_spec = {
             "D": (BED_SPRITE, BED_COLOR),
@@ -430,6 +582,10 @@ class GameView(arcade.View):
             "X": (BOX_SPRITE, BOX_COLOR),
             "O": (OVEN_SPRITE, OVEN_COLOR),
             "M": (COUNTER_SPRITE, COUNTER_COLOR),
+            "N": n_spec,
+            "A": a_spec,
+            "Y": y_spec,
+            "Q": q_spec,
         }
 
         _, furniture_blocks = find_decor_blocks(level_map)
@@ -442,8 +598,8 @@ class GameView(arcade.View):
                 # Horizontal bed: rotate portrait 1x2 bed sprite cleanly
                 furniture = create_sprite(f_path, TILE_SIZE, TILE_SIZE * 2, cx, cy, f_color)
                 furniture.angle = -90.0
-            elif ch in ("T", "F") and (wt, ht) == (1, 2):
-                # Vertical table/sofa: rotate landscape 2x1 sprite cleanly
+            elif ch in ("T", "F", "N") and (wt, ht) == (1, 2):
+                # Vertical table/sofa/bench: rotate landscape 2x1 sprite cleanly
                 furniture = create_sprite(f_path, TILE_SIZE * 2, TILE_SIZE, cx, cy, f_color)
                 furniture.angle = 90.0
             else:
@@ -470,24 +626,53 @@ class GameView(arcade.View):
 
                 if cell == "#":
                     wall = create_sprite(
-                        WALL_SPRITE,
+                        wall_sprite_path,
                         TILE_SIZE,
                         TILE_SIZE,
                         x,
                         y,
-                        WALL_COLOR,
+                        wall_fallback_color,
                     )
                     self.walls.append(wall)
                 elif cell == "P":
-                    self.player = create_player_sprite(
-                        center_x=x,
-                        center_y=y,
-                        sprite_path=self.character["sprite"],
-                        fallback_color=self.character["color"],
-                    )
-                    self._player_idle_frames, self._player_walk_frames = (
-                        get_player_animation_textures(self.character["sprite"])
-                    )
+                    if is_sewer:
+                        char_names = [c["name"] for c in CHARACTERS]
+                        char_idx = (
+                            char_names.index(self.character["name"])
+                            if self.character["name"] in char_names
+                            else 0
+                        )
+                        dog_roster = (
+                            DOG_SPRITE,
+                            DOG_BROWN_SPRITE,
+                            DOG_DARK_SPRITE,
+                            DOG_SPRITE,
+                            DOG_BROWN_SPRITE,
+                        )
+                        player_dog_path = dog_roster[char_idx % len(dog_roster)]
+                        self.player = create_player_sprite(
+                            center_x=x,
+                            center_y=y,
+                            sprite_path=player_dog_path,
+                            fallback_color=DOG_COLOR,
+                            width=DOG_WIDTH,
+                            height=DOG_HEIGHT,
+                        )
+                        dog_frames = get_dog_animation_textures(player_dog_path)
+                        self._player_walk_frames = dog_frames
+                        self._player_idle_frames = (
+                            [dog_frames[1]] if len(dog_frames) > 1 else dog_frames
+                        )
+                    else:
+                        self.player = create_player_sprite(
+                            center_x=x,
+                            center_y=y,
+                            sprite_path=self.character["sprite"],
+                            fallback_color=self.character["color"],
+                        )
+                        self._player_idle_frames, self._player_walk_frames = (
+                            get_player_animation_textures(self.character["sprite"])
+                        )
                     self.player_visual = arcade.Sprite(
                         self.player.texture,
                         scale=self.player.scale,
@@ -508,25 +693,73 @@ class GameView(arcade.View):
                     self.player_shadow = create_entity_shadow(self.player)
                     self.entity_shadows.append(self.player_shadow)
                 elif cell == "G":
-                    treat = create_sprite(
-                        random.choice(treat_pool),
-                        TREAT_SIZE,
-                        TREAT_SIZE,
-                        x,
-                        y,
-                        TREAT_COLOR,
-                        fallback_angle=45,
-                    )
-                    self.treats.append(treat)
-                    treat_shadow = create_entity_shadow(treat, offset_x=2, offset_y=-2)
-                    self.entity_shadows.append(treat_shadow)
-                    self.treat_shadows[treat] = treat_shadow
+                    if is_sewer:
+                        cat_char = CHARACTERS[cat_counter % len(CHARACTERS)]
+                        cat_counter += 1
+                        cat_target = create_cat_target_sprite(
+                            center_x=x,
+                            center_y=y,
+                            sprite_path=cat_char["sprite"],
+                            fallback_color=cat_char["color"],
+                            speed_multiplier=1.0 + max(0, level_number - 1) * 0.05,
+                        )
+                        self.treats.append(cat_target)
+                        cat_shadow = create_entity_shadow(cat_target)
+                        self.entity_shadows.append(cat_shadow)
+                        self.treat_shadows[cat_target] = cat_shadow
+                        self.cat_target_pairs.append((cat_target, cat_shadow))
+                    else:
+                        treat = create_sprite(
+                            random.choice(treat_pool),
+                            TREAT_SIZE,
+                            TREAT_SIZE,
+                            x,
+                            y,
+                            TREAT_COLOR,
+                            fallback_angle=45,
+                        )
+                        self.treats.append(treat)
+                        treat_shadow = create_entity_shadow(treat, offset_x=2, offset_y=-2)
+                        self.entity_shadows.append(treat_shadow)
+                        self.treat_shadows[treat] = treat_shadow
                 elif cell == "C":
                     cockroach = create_cockroach_sprite(center_x=x, center_y=y)
                     self.cockroaches.append(cockroach)
                     cockroach_shadow = create_entity_shadow(cockroach)
                     self.entity_shadows.append(cockroach_shadow)
                     self.cockroach_shadow_pairs.append((cockroach, cockroach_shadow))
+                elif cell in ("Z", "W"):
+                    charger_sprite = (
+                        SEWER_WORM_SPRITE
+                        if is_sewer
+                        else (WILD_BOAR_SPRITE if is_nature else None)
+                    )
+                    car = create_car_sprite(
+                        x,
+                        y,
+                        axis="horizontal" if cell == "Z" else "vertical",
+                        speed_multiplier=car_speed_mult,
+                        variant_index=car_counter,
+                        sprite_path=charger_sprite,
+                    )
+                    car_counter += 1
+                    self.dogs.append(car)
+                    car_shadow = create_entity_shadow(car)
+                    self.entity_shadows.append(car_shadow)
+                    self.dog_shadow_pairs.append((car, car_shadow))
+                elif cell == "J":
+                    hazard_floor_sprite = (
+                        TOXIC_SLIME_SPRITE
+                        if is_sewer
+                        else (BRAMBLE_SPRITE if is_nature else None)
+                    )
+                    puddle = create_dog_sprite(
+                        x,
+                        y,
+                        behavior="puddle",
+                        sprite_path=hazard_floor_sprite,
+                    )
+                    self.puddles.append(puddle)
                 elif cell in ("H", "V", "E", "R", "S", "B"):
                     behavior = {
                         "H": "horizontal",
@@ -536,12 +769,49 @@ class GameView(arcade.View):
                         "S": "plastic",
                         "B": "lemon",
                     }[cell]
+                    dog_sprite_override = None
+                    breed_speed_mult = dog_speed_mult
+                    if is_sewer:
+                        if behavior in ("horizontal", "vertical"):
+                            dog_sprite_override = SLIME_MONSTER_SPRITE
+                        elif behavior == "roam":
+                            dog_sprite_override = SEWER_GATOR_SPRITE
+                            breed_speed_mult = dog_speed_mult * 1.08
+                        elif behavior == "random":
+                            dog_sprite_override = SEWER_WISP_SPRITE
+                        elif behavior == "plastic":
+                            dog_sprite_override = WHIRLPOOL_SPRITE
+                        elif behavior == "lemon":
+                            dog_sprite_override = SPORE_BLOCKER_SPRITE
+                    elif is_nature:
+                        if behavior in ("horizontal", "vertical"):
+                            dog_sprite_override = SNAKE_SPRITE
+                        elif behavior == "roam":
+                            dog_sprite_override = WOLF_SPRITE
+                            breed_speed_mult = dog_speed_mult * 1.10
+                        elif behavior == "random":
+                            dog_sprite_override = HORNET_SPRITE
+                        elif behavior == "plastic":
+                            dog_sprite_override = QUICKSAND_SPRITE
+                        elif behavior == "lemon":
+                            dog_sprite_override = BEEHIVE_SPRITE
+                    elif is_city and behavior not in ("plastic", "lemon"):
+                        if behavior == "roam":
+                            dog_sprite_override = DOG_DARK_SPRITE
+                            breed_speed_mult = dog_speed_mult * 1.12
+                        elif behavior == "random":
+                            dog_sprite_override = DOG_BROWN_SPRITE
+                        else:
+                            dog_breeds = (DOG_BROWN_SPRITE, DOG_SPRITE, DOG_DARK_SPRITE)
+                            dog_sprite_override = dog_breeds[dog_counter % len(dog_breeds)]
+                        dog_counter += 1
                     dog = create_dog_sprite(
                         x,
                         y,
                         behavior=behavior,
-                        speed_multiplier=dog_speed_mult,
+                        speed_multiplier=breed_speed_mult,
                         chase_multiplier=dog_chase_mult,
+                        sprite_path=dog_sprite_override,
                     )
                     self.dogs.append(dog)
                     dog_shadow = create_entity_shadow(dog)
@@ -647,6 +917,21 @@ class GameView(arcade.View):
 
         step_x = self.vel_x * dt
         step_y = self.vel_y * dt
+
+        # Flowing nature river streams pull the player upward (+Y) unless perched on a log/rock
+        if self.water_stream_cells and not self.on_furniture:
+            grid_c = int(self.player.center_x // TILE_SIZE)
+            grid_r = self.map_rows - 1 - int(self.player.center_y // TILE_SIZE)
+            if (grid_r, grid_c) in self.water_stream_cells:
+                air_factor = (
+                    WATER_CURRENT_AIR_FACTOR
+                    if self.jump_z >= PLAYER_JUMP_CLEAR_HEIGHT
+                    else 1.0
+                )
+                if self.powerup_timer > 0.0:
+                    air_factor *= 0.45
+                step_y += WATER_CURRENT_SPEED * air_factor * dt
+
         self.player.change_x = step_x
         self.player.change_y = step_y
         if dx != 0 or dy != 0:
@@ -774,19 +1059,23 @@ class GameView(arcade.View):
         self.sub_banner_text.text = subtitle
 
     def _switch_dev_level(self, delta: int) -> None:
-        levels = get_available_levels()
-        if not levels:
+        all_levels = get_all_world_levels()
+        if not all_levels:
             return
-        idx = levels.index(self.level_number) if self.level_number in levels else 0
-        next_level = levels[(idx + delta) % len(levels)]
-        self.setup(next_level)
+        current = (self.world_number, self.level_number)
+        idx = all_levels.index(current) if current in all_levels else 0
+        next_world, next_level = all_levels[(idx + delta) % len(all_levels)]
+        self.setup(next_level, world_number=next_world)
 
     def on_key_press(self, key, modifiers):
         if key == arcade.key.ESCAPE:
             if self.return_to_editor is not None:
                 from level_editor import LevelEditorView
 
-                self.window.show_view(LevelEditorView(level_number=self.return_to_editor))
+                ed_world, ed_level = self.return_to_editor
+                self.window.show_view(
+                    LevelEditorView(level_number=ed_level, world_number=ed_world)
+                )
             else:
                 from menu import MenuView
 
@@ -796,8 +1085,8 @@ class GameView(arcade.View):
         if settings.dev_mode:
             if arcade.key.KEY_1 <= key <= arcade.key.KEY_9:
                 target = key - arcade.key.KEY_1 + 1
-                if (LEVELS_DIR / f"{target}.txt").is_file():
-                    self.setup(target)
+                if get_level_path(self.world_number, target).is_file():
+                    self.setup(target, world_number=self.world_number)
                     return
             elif key in (arcade.key.BRACKETLEFT, arcade.key.PAGEUP):
                 self._switch_dev_level(-1)
@@ -828,17 +1117,15 @@ class GameView(arcade.View):
 
         if self.state == "victory":
             if key in (arcade.key.R, arcade.key.ENTER, arcade.key.RETURN, arcade.key.SPACE):
-                self.setup(1, reset_lives=True)
+                self.setup(1, reset_lives=True, world_number=1)
             return
 
         if self.state == "game_over":
             if key in (arcade.key.R, arcade.key.ENTER, arcade.key.RETURN, arcade.key.SPACE):
-                restart_level = (
-                    self.level_number
-                    if (self.return_to_editor is not None or settings.dev_mode)
-                    else 1
-                )
-                self.setup(restart_level, reset_lives=True)
+                if self.return_to_editor is not None or settings.dev_mode:
+                    self.setup(self.level_number, reset_lives=True, world_number=self.world_number)
+                else:
+                    self.setup(1, reset_lives=True, world_number=1)
             return
 
         if key == arcade.key.R:
@@ -869,6 +1156,9 @@ class GameView(arcade.View):
                     self.fps_text.text = f"FPS: {fps:.0f}"
                 self._fps_timer = 0.0
                 self._fps_frames = 0
+
+        if self.water_frame_lists:
+            self._water_anim_time += min(delta_time, MAX_DELTA_TIME)
 
         if self.hurt_flash_timer > 0.0:
             self.hurt_flash_timer = max(0.0, self.hurt_flash_timer - delta_time)
@@ -985,7 +1275,10 @@ class GameView(arcade.View):
             and not self.is_undefeatable
             and not self.on_furniture
             and self.jump_z < PLAYER_JUMP_CLEAR_HEIGHT
-            and arcade.check_for_collision_with_list(self.player, self.dogs)
+            and (
+                arcade.check_for_collision_with_list(self.player, self.dogs)
+                or arcade.check_for_collision_with_list(self.player, self.puddles)
+            )
         ):
             self.lives -= 1
             self._update_hud()
@@ -1004,7 +1297,17 @@ class GameView(arcade.View):
             self.invincible_timer = PLAYER_HURT_INVINCIBLE_DURATION
             gamepad.rumble_strong(0.7, 0.18)
 
-        # Collect treats
+        # Update fleeing cats (World 3 targets) before collision check
+        if self.cat_target_pairs:
+            remaining_cats = []
+            for cat, cat_shadow in self.cat_target_pairs:
+                if cat in self.treats:
+                    cat.update_ai(dt, self.wall_grid, self.player)
+                    sync_entity_shadow(cat_shadow, cat)
+                    remaining_cats.append((cat, cat_shadow))
+            self.cat_target_pairs = remaining_cats
+
+        # Collect treats (or catch fleeing cats in World 3)
         hit_treats = arcade.check_for_collision_with_list(self.player, self.treats)
         for treat in hit_treats:
             treat.remove_from_sprite_lists()
@@ -1015,18 +1318,24 @@ class GameView(arcade.View):
             self._treat_pop_timer = 0.18
             self._update_hud()
             gamepad.rumble_weak(0.35, 0.08)
+        if hit_treats and self.cat_target_pairs:
+            caught = set(hit_treats)
+            self.cat_target_pairs = [
+                pair for pair in self.cat_target_pairs if pair[0] not in caught
+            ]
 
         if self.score == self.total_treats:
-            next_level_file = LEVELS_DIR / f"{self.level_number + 1}.txt"
-            if next_level_file.is_file():
+            next_target = get_next_world_level(self.world_number, self.level_number)
+            if next_target is not None:
+                next_world, next_level = next_target
                 self._center_camera_on_player()
-                self._start_level_transition(self.level_number + 1)
+                self._start_level_transition(next_world, next_level)
                 return
             else:
                 self.state = "victory"
                 self._set_banner(
                     "O  Rei  do  Petisquinho!",
-                    "You cleared all levels! Press R / A to play again  |  Esc / B for menu",
+                    "You cleared all worlds! Press R / A to play again  |  Esc / B for menu",
                     color=arcade.color.GOLD,
                 )
 
@@ -1157,10 +1466,11 @@ class GameView(arcade.View):
             max(0.0, min(float(VIRTUAL_HEIGHT), sy)),
         )
 
-    def _start_level_transition(self, next_level: int):
+    def _start_level_transition(self, next_world: int, next_level: int):
         self.state = "transition"
         self._transition_phase = "closing"
         self._transition_timer = 0.0
+        self._transition_next_world = next_world
         self._transition_next_level = next_level
         self._transition_center = self._player_screen_pos()
         gamepad.rumble_weak(0.45, 0.14)
@@ -1169,8 +1479,23 @@ class GameView(arcade.View):
         self._transition_timer += dt
         if self._transition_phase == "closing":
             if self._transition_timer >= LEVEL_TRANSITION_CLOSE_DURATION:
+                next_world = self._transition_next_world
                 next_level = self._transition_next_level
-                self.setup(next_level, reset_lives=False)
+                entering_new_world = next_world != self.world_number
+                if entering_new_world:
+                    world_slides = get_world_slides(next_world)
+                    if world_slides:
+                        from slides import IntroSlidesView
+
+                        def _enter_next_world():
+                            self.setup(next_level, reset_lives=False, world_number=next_world)
+                            self.window.show_view(self)
+
+                        self.window.show_view(
+                            IntroSlidesView(world_slides, on_finish=_enter_next_world)
+                        )
+                        return
+                self.setup(next_level, reset_lives=False, world_number=next_world)
                 self.state = "transition"
                 self._transition_phase = "hold"
                 self._transition_timer = 0.0
@@ -1263,14 +1588,21 @@ class GameView(arcade.View):
 
         # Draw top-down world
         with self.camera.activate():
+            if self.water_frame_lists:
+                w_idx = int(self._water_anim_time * self._water_anim_fps) % len(
+                    self.water_frame_lists
+                )
+                self.water_frame_lists[w_idx].draw(pixelated=PIXELATED_SPRITES)
             if self.bg_texture is not None and self.bg_rect is not None:
                 arcade.draw_texture_rect(
                     self.bg_texture,
                     self.bg_rect,
-                    blend=False,
+                    blend=bool(self.water_frame_lists),
                     pixelated=PIXELATED_SPRITES,
                     atlas=self.bg_atlas,
                 )
+            if self.puddles:
+                self.puddles.draw(pixelated=PIXELATED_SPRITES)
             if self.aura_sprites:
                 self.aura_sprites.draw()
             if self.furniture_shadows:
